@@ -15,7 +15,7 @@ class ClaimerGUI:
     def __init__(self, root):
         self.root = root
         self.root.title("Discord Claimer")
-        self.root.geometry("620x480")
+        self.root.geometry("640x650")
         self.root.resizable(False, False)
 
         self.process = None
@@ -24,17 +24,17 @@ class ClaimerGUI:
         # Config fields — compact
         row = 0
         tk.Label(root, text="DISCORD_TOKEN:").grid(row=row, column=0, sticky="w", padx=8, pady=3)
-        self.token_entry = tk.Entry(root, width=60, show="*")
+        self.token_entry = tk.Entry(root, width=70, show="*")
         self.token_entry.grid(row=row, column=1, padx=8, pady=3)
 
         row += 1
         tk.Label(root, text="GUILD_ID:").grid(row=row, column=0, sticky="w", padx=8, pady=3)
-        self.guild_entry = tk.Entry(root, width=60)
+        self.guild_entry = tk.Entry(root, width=70)
         self.guild_entry.grid(row=row, column=1, padx=8, pady=3)
 
         row += 1
         tk.Label(root, text="CHANNEL_IDS:").grid(row=row, column=0, sticky="w", padx=8, pady=3)
-        self.channel_entry = tk.Entry(root, width=60)
+        self.channel_entry = tk.Entry(root, width=70)
         self.channel_entry.insert(0, "1561135234127237231,1561134365973418065")
         self.channel_entry.grid(row=row, column=1, padx=8, pady=3)
 
@@ -79,13 +79,13 @@ class ClaimerGUI:
         self.auto_code_check.grid(row=3, column=0, columnspan=4, sticky="w", padx=4, pady=2)
 
         tk.Label(settings_frame, text="FORCE_CLAIM_ITEMS (names):").grid(row=4, column=0, sticky="w", padx=4, pady=2)
-        self.force_claim_entry = tk.Entry(settings_frame, width=40)
+        self.force_claim_entry = tk.Entry(settings_frame, width=60)
         self.force_claim_entry.insert(0, "Mystery 1B/s+ Brainrot")
         self.force_claim_entry.grid(row=4, column=1, columnspan=3, sticky="w", padx=4, pady=2)
         tk.Label(settings_frame, text="(comma-separated, bypasses MIN_PAYOUT)", fg="#666", font=("Arial", 8)).grid(row=5, column=0, columnspan=4, sticky="w", padx=4, pady=1)
 
         tk.Label(settings_frame, text="EXCLUDE_ITEMS (names):").grid(row=6, column=0, sticky="w", padx=4, pady=2)
-        self.exclude_items_entry = tk.Entry(settings_frame, width=40)
+        self.exclude_items_entry = tk.Entry(settings_frame, width=60)
         self.exclude_items_entry.insert(0, "")
         self.exclude_items_entry.grid(row=6, column=1, columnspan=3, sticky="w", padx=4, pady=2)
         tk.Label(settings_frame, text="(comma-separated, never claim)", fg="#666", font=("Arial", 8)).grid(row=7, column=0, columnspan=4, sticky="w", padx=4, pady=1)
@@ -106,7 +106,7 @@ class ClaimerGUI:
         # Log output
         row += 1
         tk.Label(root, text="Live Logs:").grid(row=row, column=0, sticky="nw", padx=8, pady=3)
-        self.log_text = scrolledtext.ScrolledText(root, width=75, height=11, state=tk.DISABLED, font=("Monaco", 9))
+        self.log_text = scrolledtext.ScrolledText(root, width=85, height=20, state=tk.DISABLED, font=("Monaco", 9))
         self.log_text.grid(row=row, column=1, padx=8, pady=3)
 
         # Status
