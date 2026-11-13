@@ -13,6 +13,7 @@ CLICK_DELAY_MAX = float(os.environ.get("CLICK_DELAY_MAX", "5.0"))
 CODE_DELAY_MIN = float(os.environ.get("CODE_DELAY_MIN", "1.0"))
 CODE_DELAY_MAX = float(os.environ.get("CODE_DELAY_MAX", "3.0"))
 FORCE_CLAIM_ITEMS = {x.strip().lower() for x in os.environ.get("FORCE_CLAIM_ITEMS", "").split(",") if x.strip()}
+EXCLUDE_ITEMS = {x.strip().lower() for x in os.environ.get("EXCLUDE_ITEMS", "").split(",") if x.strip()}
 AUTO_CODE = os.environ.get("AUTO_CODE", "true").lower() == "true"
 clicked = set()
 
@@ -140,6 +141,21 @@ class Claimer(discord.Client):
                     log(f"Ignored button label={comp.label!r} msg={message.id} (not a claim button)")
                     continue
                 payout = get_payout(message)
+
+                # Check if message contains any exclude item (never claim these)
+                exclude_item = False
+                for e in message.embeds:
+                    text = f"{e.title or ''} {e.description or ''} " + " ".join(f"{f.name or ''} {f.value or ''}" for f in e.fields)
+                    for item in EXCLUDE_ITEMS:
+                        if item and item in text.lower():
+                            exclude_item = True
+                            break
+                    if exclude_item:
+                        break
+
+                if exclude_item:
+                    log(f"EXCLUDE_ITEM skip msg={message.id} payout={payout}")
+                    continue
 
                 # Check if message contains any force-claim item (bypasses min payout)
                 force_claim_item = False

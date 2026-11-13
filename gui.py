@@ -84,6 +84,12 @@ class ClaimerGUI:
         self.force_claim_entry.grid(row=4, column=1, columnspan=3, sticky="w", padx=4, pady=2)
         tk.Label(settings_frame, text="(comma-separated, bypasses MIN_PAYOUT)", fg="#666", font=("Arial", 8)).grid(row=5, column=0, columnspan=4, sticky="w", padx=4, pady=1)
 
+        tk.Label(settings_frame, text="EXCLUDE_ITEMS (names):").grid(row=6, column=0, sticky="w", padx=4, pady=2)
+        self.exclude_items_entry = tk.Entry(settings_frame, width=40)
+        self.exclude_items_entry.insert(0, "")
+        self.exclude_items_entry.grid(row=6, column=1, columnspan=3, sticky="w", padx=4, pady=2)
+        tk.Label(settings_frame, text="(comma-separated, never claim)", fg="#666", font=("Arial", 8)).grid(row=7, column=0, columnspan=4, sticky="w", padx=4, pady=1)
+
         # Buttons
         row += 1
         btn_frame = tk.Frame(root)
@@ -148,6 +154,9 @@ class ClaimerGUI:
                         elif k == "FORCE_CLAIM_ITEMS":
                             self.force_claim_entry.delete(0, tk.END)
                             self.force_claim_entry.insert(0, v)
+                        elif k == "EXCLUDE_ITEMS":
+                            self.exclude_items_entry.delete(0, tk.END)
+                            self.exclude_items_entry.insert(0, v)
 
     def save_env(self):
         with open(ENV_FILE, "w") as f:
@@ -162,6 +171,7 @@ class ClaimerGUI:
             f.write(f"CODE_DELAY_MAX={self.code_delay_max_entry.get()}\n")
             f.write(f"AUTO_CODE={self.auto_code_var.get()}\n")
             f.write(f"FORCE_CLAIM_ITEMS={self.force_claim_entry.get()}\n")
+            f.write(f"EXCLUDE_ITEMS={self.exclude_items_entry.get()}\n")
 
     def log(self, msg):
         self.log_text.config(state=tk.NORMAL)
@@ -182,6 +192,7 @@ class ClaimerGUI:
         env["CODE_DELAY_MAX"] = self.code_delay_max_entry.get()
         env["AUTO_CODE"] = str(self.auto_code_var.get())
         env["FORCE_CLAIM_ITEMS"] = self.force_claim_entry.get()
+        env["EXCLUDE_ITEMS"] = self.exclude_items_entry.get()
 
         self.process = subprocess.Popen(
             [VENV_PYTHON, CLAIMER_SCRIPT],
