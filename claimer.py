@@ -32,15 +32,37 @@ def get_payout(message):
 
 
 def get_code(message):
-    """Extract code from 'Enter code X' message (handles Discord markdown)."""
-    content = message.content or ""
-    # Strip Discord bold/italic markdown
-    content = content.replace("**", "").replace("*", "").replace("__", "").replace("_", "")
-    m = re.search(r"Enter code\s+(\d+)", content, re.I)
-    return m.group(1) if m else None
+    """Extract code from 'Enter code X' message (content or embed fields)."""
+    # Collect all text sources: message content + embed fields
+    texts = []
+    if message.content:
+        texts.append(message.content)
+    for e in message.embeds:
+        if e.title:
+            texts.append(e.title)
+        if e.description:
+            texts.append(e.description)
+        for f in e.fields:
+            if f.name:
+                texts.append(f.name)
+            if f.value:
+                texts.append(f.value)
+
+    for text in texts:
+        # Strip Discord markdown
+        cleaned = text.replace("**", "").replace("*", "").replace("__", "").replace("_", "").replace("~~", "")
+        # Match: "Enter code 38", "Enter code: 38", "Enter code - 38", "Enter code 38.", etc.
+        m = re.search(r"Enter\s+code\s*[:#-]?\s*(\d+)", cleaned, re.I)
+        if m:
+            return m.group(1)
+
+    return None
 
 
 class Claimer(discord.Client):
+    def __init__(self):
+        super().__init__()
+
     async def on_ready(self):
         log(f"logged in as {self.user}, watching {len(CHANNEL_IDS)} channels")
 
@@ -50,6 +72,15 @@ class Claimer(discord.Client):
         if message.channel.id not in CHANNEL_IDS:
             return
         if BOT_ONLY and not message.author.bot:
+            return
+
+        # DEBUG: log every bot message
+        log(f"DEBUG bot_msg id={message.id} content={message.content!r} embeds={[ (e.title or '', e.description or '', [(f.name or '', f.value or '') for f in e.fields]) for e in message.embeds]}")
+
+        # Handle "Too late / already claimed"
+        content_lower = (message.content or "").lower()
+        if "too late" in content_lower or "already claimed" in content_lower:
+            log(f"Too late / already claimed — moving on")
             return
 
         # Handle "Enter code X" messages — auto-fill and submit the code
@@ -70,7 +101,11 @@ class Claimer(discord.Client):
                         log(f"Ignored button label={comp.label!r} msg={message.id} (not an enter code button)")
                         continue
                     try:
-                        modal = await comp.click()
+                        interaction = await comp.click()
+                        log(f"Clicking Enter code button... result type={type(interaction).__name__}")
+                        # Wait for Discord to dispatch the modal for this click
+                        modal = await self.wait_for('modal', timeout=30.0)
+                        log(f"Modal received: title={getattr(modal, 'title', '?')!r}")
                         # Fill any text inputs in the modal with the code
                         filled = False
                         for m_row in modal.components:
@@ -78,14 +113,17 @@ class Claimer(discord.Client):
                                 if hasattr(m_comp, "value"):
                                     m_comp.value = code
                                     filled = True
-                                    log(f"Filled text input with code {code}")
+                                    log(f"Found text input: label={getattr(m_comp, 'label', '?')!r} filled code {code}")
                         if filled:
+                            log(f"Submitting modal...")
                             await modal.submit()
                             log(f"SUBMITTED code {code} for msg={message.id}")
                         else:
                             log(f"No text input found in modal for msg={message.id}")
+                    except asyncio.TimeoutError:
+                        log(f"FAILED code submit msg={message.id} error=modal timed out (30s) — enter manually")
                     except Exception as e:
-                        log(f"FAILED code submit msg={message.id} error={e}")
+                        log(f"FAILED code submit msg={message.id} error={type(e).__name__}: {e}")
             return
 
         # Handle offer messages with claim buttons

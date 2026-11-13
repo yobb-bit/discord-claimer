@@ -123,6 +123,7 @@ class ClaimerGUI:
                         elif k == "GUILD_ID":
                             self.guild_entry.insert(0, v)
                         elif k == "CHANNEL_IDS":
+                            self.channel_entry.delete(0, tk.END)
                             self.channel_entry.insert(0, v)
                         elif k == "MIN_PAYOUT":
                             self.min_payout_entry.delete(0, tk.END)
@@ -144,7 +145,7 @@ class ClaimerGUI:
                             self.code_delay_max_entry.insert(0, v)
                         elif k == "AUTO_CODE":
                             self.auto_code_var.set(v.lower() == "true")
-                        elif k == "EXCLUDED_ITEMS":
+                        elif k == "FORCE_CLAIM_ITEMS":
                             self.force_claim_entry.delete(0, tk.END)
                             self.force_claim_entry.insert(0, v)
 
