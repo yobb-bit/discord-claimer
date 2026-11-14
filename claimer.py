@@ -103,6 +103,12 @@ class Claimer(discord.Client):
     async def on_ready(self):
         log(f"logged in as {self.user}, watching {len(CHANNEL_IDS)} channels")
 
+    async def on_socket_response(self, msg):
+        t = msg.get('t')
+        if t in ('INTERACTION_MODAL_CREATE', 'INTERACTION_CREATE', 'INTERACTION_SUCCESS'):
+            d = msg.get('d', {})
+            log(f"RAW EVENT {t}: id={d.get('id')} type={d.get('type')} guild={d.get('guild_id')} channel={d.get('channel_id')}")
+
     async def on_message(self, message):
         if message.guild is None or message.guild.id != GUILD_ID:
             return
