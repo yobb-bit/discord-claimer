@@ -151,10 +151,18 @@ class Claimer(discord.Client):
                         log(f"Ignored button label={comp.label!r} msg={message.id} (not an enter code button)")
                         continue
                     try:
-                        interaction = await comp.click()
+                        interaction = await asyncio.wait_for(comp.click(), timeout=3.0)
                         log(f"Clicking Enter code button... result type={type(interaction).__name__}")
-                        # Wait for Discord to dispatch the modal event directly
-                        modal = await self.wait_for('modal', timeout=10.0)
+                        # Wait briefly for Discord to dispatch the modal
+                        await asyncio.sleep(0.5)
+                        modal = getattr(interaction, 'modal', None)
+                        if modal is None:
+                            # Fallback: wait for any modal event (short timeout)
+                            try:
+                                modal = await asyncio.wait_for(self.wait_for('modal', timeout=2.0), timeout=2.0)
+                            except (asyncio.TimeoutError, Exception):
+                                log(f"Modal not received for msg={message.id} — enter code manually (code in clipboard)")
+                                return
                         log(f"Modal received: title={getattr(modal, 'title', '?')!r}")
                         # Fill any text inputs in the modal with the code
                         filled = False
@@ -166,14 +174,14 @@ class Claimer(discord.Client):
                                     log(f"Found text input: label={getattr(m_comp, 'label', '?')!r} filled code {code}")
                         if filled:
                             log(f"Submitting modal...")
-                            await modal.submit()
+                            await asyncio.wait_for(modal.submit(), timeout=5.0)
                             log(f"SUBMITTED code {code} for msg={message.id}")
                         else:
                             log(f"No text input found in modal for msg={message.id}")
                     except asyncio.TimeoutError:
-                        log(f"FAILED code submit msg={message.id} error=modal timed out (10s) — enter manually")
+                        log(f"FAILED code submit msg={message.id} error=timeout — enter manually (code in clipboard)")
                     except Exception as e:
-                        log(f"FAILED code submit msg={message.id} error={type(e).__name__}: {e}")
+                        log(f"FAILED code submit msg={message.id} error={type(e).__name__}: {e} — enter manually (code in clipboard)")
             return
 
         # Handle offer messages with claim buttons
