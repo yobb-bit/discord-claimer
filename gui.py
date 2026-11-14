@@ -87,13 +87,17 @@ class ClaimerGUI:
         self.force_claim_entry = tk.Entry(settings_frame, width=60)
         self.force_claim_entry.insert(0, "Mystery 1B/s+ Brainrot")
         self.force_claim_entry.grid(row=5, column=1, columnspan=3, sticky="w", padx=4, pady=2)
-        tk.Label(settings_frame, text="(comma-separated, bypasses MIN_PAYOUT)", fg="#666", font=("Arial", 8)).grid(row=5, column=0, columnspan=4, sticky="w", padx=4, pady=1)
+        tk.Label(settings_frame, text="(comma-separated, bypasses MIN_PAYOUT & include list)", fg="#666", font=("Arial", 8)).grid(row=5, column=0, columnspan=4, sticky="w", padx=4, pady=1)
 
-        tk.Label(settings_frame, text="EXCLUDE_ITEMS (names):").grid(row=6, column=0, sticky="w", padx=4, pady=2)
-        self.exclude_items_entry = tk.Entry(settings_frame, width=60)
-        self.exclude_items_entry.insert(0, "")
-        self.exclude_items_entry.grid(row=6, column=1, columnspan=3, sticky="w", padx=4, pady=2)
-        tk.Label(settings_frame, text="(comma-separated, never claim)", fg="#666", font=("Arial", 8)).grid(row=7, column=0, columnspan=4, sticky="w", padx=4, pady=1)
+        self.ignore_unless_1561135234127237231 = tk.BooleanVar(value=False)
+        self.ignore_1561135234127237231_check = tk.Checkbutton(settings_frame, text="Ignore all items in ch 1561135234127237231 unless on FORCE_CLAIM_ITEMS",
+                                                              variable=self.ignore_unless_1561135234127237231)
+        self.ignore_1561135234127237231_check.grid(row=6, column=0, columnspan=4, sticky="w", padx=4, pady=2)
+
+        self.ignore_unless_1561134365973418065 = tk.BooleanVar(value=False)
+        self.ignore_1561134365973418065_check = tk.Checkbutton(settings_frame, text="Ignore all items in ch 1561134365973418065 unless on FORCE_CLAIM_ITEMS",
+                                                               variable=self.ignore_unless_1561134365973418065)
+        self.ignore_1561134365973418065_check.grid(row=7, column=0, columnspan=4, sticky="w", padx=4, pady=2)
 
         # Buttons
         row += 1
@@ -161,9 +165,10 @@ class ClaimerGUI:
                         elif k == "FORCE_CLAIM_ITEMS":
                             self.force_claim_entry.delete(0, tk.END)
                             self.force_claim_entry.insert(0, v)
-                        elif k == "EXCLUDE_ITEMS":
-                            self.exclude_items_entry.delete(0, tk.END)
-                            self.exclude_items_entry.insert(0, v)
+                        elif k == "IGNORE_UNLESS_INCLUDED_1561135234127237231":
+                            self.ignore_unless_1561135234127237231.set(v.lower() == "true")
+                        elif k == "IGNORE_UNLESS_INCLUDED_1561134365973418065":
+                            self.ignore_unless_1561134365973418065.set(v.lower() == "true")
 
     def save_env(self):
         with open(ENV_FILE, "w") as f:
@@ -179,7 +184,8 @@ class ClaimerGUI:
             f.write(f"AUTO_CODE={self.auto_code_var.get()}\n")
             f.write(f"CLIPBOARD_CODES={self.clipboard_code_var.get()}\n")
             f.write(f"FORCE_CLAIM_ITEMS={self.force_claim_entry.get()}\n")
-            f.write(f"EXCLUDE_ITEMS={self.exclude_items_entry.get()}\n")
+            f.write(f"IGNORE_UNLESS_INCLUDED_1561135234127237231={self.ignore_unless_1561135234127237231.get()}\n")
+            f.write(f"IGNORE_UNLESS_INCLUDED_1561134365973418065={self.ignore_unless_1561134365973418065.get()}\n")
 
     def log(self, msg):
         self.log_text.config(state=tk.NORMAL)
@@ -201,7 +207,8 @@ class ClaimerGUI:
         env["AUTO_CODE"] = str(self.auto_code_var.get())
         env["CLIPBOARD_CODES"] = str(self.clipboard_code_var.get())
         env["FORCE_CLAIM_ITEMS"] = self.force_claim_entry.get()
-        env["EXCLUDE_ITEMS"] = self.exclude_items_entry.get()
+        env["IGNORE_UNLESS_INCLUDED_1561135234127237231"] = str(self.ignore_unless_1561135234127237231.get())
+        env["IGNORE_UNLESS_INCLUDED_1561134365973418065"] = str(self.ignore_unless_1561134365973418065.get())
 
         self.process = subprocess.Popen(
             [VENV_PYTHON, CLAIMER_SCRIPT],

@@ -13,9 +13,9 @@ CLICK_DELAY_MAX = float(os.environ.get("CLICK_DELAY_MAX", "5.0"))
 CODE_DELAY_MIN = float(os.environ.get("CODE_DELAY_MIN", "1.0"))
 CODE_DELAY_MAX = float(os.environ.get("CODE_DELAY_MAX", "3.0"))
 FORCE_CLAIM_ITEMS = {x.strip().lower() for x in os.environ.get("FORCE_CLAIM_ITEMS", "").split(",") if x.strip()}
-EXCLUDE_ITEMS = {x.strip().lower() for x in os.environ.get("EXCLUDE_ITEMS", "").split(",") if x.strip()}
-CLIPBOARD_CODES = os.environ.get("CLIPBOARD_CODES", "true").lower() == "true"
+IGNORE_UNLESS_INCLUDED_CHANNELS = {int(x) for x in os.environ.get("IGNORE_UNLESS_INCLUDED_CHANNELS", "").split(",") if x.strip()}
 AUTO_CODE = os.environ.get("AUTO_CODE", "true").lower() == "true"
+CLIPBOARD_CODES = os.environ.get("CLIPBOARD_CODES", "true").lower() == "true"
 clicked = set()
 
 
@@ -185,20 +185,20 @@ class Claimer(discord.Client):
                     continue
                 payout = get_payout(message)
 
-                # Check if message contains any exclude item (never claim these)
-                exclude_item = False
-                for e in message.embeds:
-                    text = f"{e.title or ''} {e.description or ''} " + " ".join(f"{f.name or ''} {f.value or ''}" for f in e.fields)
-                    for item in EXCLUDE_ITEMS:
-                        if item and item in text.lower():
-                            exclude_item = True
+                # Check if message channel is on ignore-unless-included list
+                if message.channel.id in IGNORE_UNLESS_INCLUDED_CHANNELS:
+                    ignore_item = True
+                    for e in message.embeds:
+                        text = f"{e.title or ''} {e.description or ''} " + " ".join(f"{f.name or ''} {f.value or ''}" for f in e.fields)
+                        for item in FORCE_CLAIM_ITEMS:
+                            if item and item in text.lower():
+                                ignore_item = False
+                                break
+                        if not ignore_item:
                             break
-                    if exclude_item:
-                        break
-
-                if exclude_item:
-                    log(f"EXCLUDE_ITEM skip msg={message.id} payout={payout}")
-                    continue
+                    if ignore_item:
+                        log(f"IGNORE_UNLESS_INCLUDED skip msg={message.id} (not in FORCE_CLAIM_ITEMS)")
+                        continue
 
                 # Check if message contains any force-claim item (bypasses min payout)
                 force_claim_item = False
