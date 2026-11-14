@@ -33,6 +33,18 @@ def get_payout(message):
     return float(m.group(1).replace(",", "")) if m else None
 
 
+def get_items(message):
+    """Extract item names from embed description lines like '1x ItemName ($X.XX)'."""
+    items = []
+    for e in message.embeds:
+        desc = e.description or ""
+        for line in desc.split("\n"):
+            m = re.match(r"\s*\d+x\s+(.+?)\s+\(\$", line, re.I)
+            if m:
+                items.append(m.group(1).strip().lower())
+    return items
+
+
 def get_code(message):
     """Extract code from 'Enter code X' message (content or embed fields)."""
     # Collect all text sources: message content + embed fields
@@ -209,29 +221,26 @@ class Claimer(discord.Client):
 
                 # Check if message channel is on ignore-unless-included list
                 if message.channel.id in IGNORE_UNLESS_INCLUDED_CHANNELS:
-                    ignore_item = True
-                    for e in message.embeds:
-                        text = f"{e.title or ''} {e.description or ''} " + " ".join(f"{f.name or ''} {f.value or ''}" for f in e.fields)
-                        for item in FORCE_CLAIM_ITEMS:
-                            if item and item in text.lower():
-                                ignore_item = False
-                                break
-                        if not ignore_item:
-                            break
-                    if ignore_item:
-                        log(f"IGNORE_UNLESS_INCLUDED skip msg={message.id} (not in FORCE_CLAIM_ITEMS)")
-                        continue
+                    items = get_items(message)
+                    if items:
+                        all_included = all(
+                            any(item in force_item or force_item in item
+                                for force_item in FORCE_CLAIM_ITEMS)
+                            for item in items
+                        )
+                        if not all_included:
+                            log(f"IGNORE_UNLESS_INCLUDED skip msg={message.id} items={items} (not all in FORCE_CLAIM_ITEMS)")
+                            continue
 
                 # Check if message contains any force-claim item (bypasses min payout)
                 force_claim_item = False
-                for e in message.embeds:
-                    text = f"{e.title or ''} {e.description or ''} " + " ".join(f"{f.name or ''} {f.value or ''}" for f in e.fields)
-                    for item in FORCE_CLAIM_ITEMS:
-                        if item and item in text.lower():
-                            force_claim_item = True
-                            break
-                    if force_claim_item:
-                        break
+                items = get_items(message)
+                if items and FORCE_CLAIM_ITEMS:
+                    force_claim_item = all(
+                        any(item in force_item or force_item in item
+                            for force_item in FORCE_CLAIM_ITEMS)
+                        for item in items
+                    )
 
                 if payout is not None and not force_claim_item and payout < MIN_PAYOUT:
                     log(f"skip msg={message.id}, payout ${payout} < ${MIN_PAYOUT}")
