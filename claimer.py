@@ -147,8 +147,12 @@ class Claimer(discord.Client):
                     try:
                         interaction = await comp.click()
                         log(f"Clicking Enter code button... result type={type(interaction).__name__}")
-                        # Wait for Discord to dispatch the modal for this click
-                        modal = await self.wait_for('modal', timeout=30.0)
+                        # Wait briefly for Discord to dispatch the modal
+                        await asyncio.sleep(2.0)
+                        modal = getattr(interaction, 'modal', None)
+                        if modal is None:
+                            log(f"Modal not received for msg={message.id} — enter code manually")
+                            return
                         log(f"Modal received: title={getattr(modal, 'title', '?')!r}")
                         # Fill any text inputs in the modal with the code
                         filled = False
@@ -164,8 +168,6 @@ class Claimer(discord.Client):
                             log(f"SUBMITTED code {code} for msg={message.id}")
                         else:
                             log(f"No text input found in modal for msg={message.id}")
-                    except asyncio.TimeoutError:
-                        log(f"FAILED code submit msg={message.id} error=modal timed out (30s) — enter manually")
                     except Exception as e:
                         log(f"FAILED code submit msg={message.id} error={type(e).__name__}: {e}")
             return
