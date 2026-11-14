@@ -151,6 +151,11 @@ class Claimer(discord.Client):
                         log(f"Ignored button label={comp.label!r} msg={message.id} (not an enter code button)")
                         continue
                     try:
+                        # Start waiting for modal BEFORE clicking, so we don't miss the event
+                        modal_task = asyncio.create_task(
+                            self.wait_for('modal', timeout=5.0)
+                        )
+                        await asyncio.sleep(0.05)  # let the listener register
                         try:
                             interaction = await asyncio.wait_for(comp.click(), timeout=3.0)
                             log(f"Clicking Enter code button... result type={type(interaction).__name__}")
@@ -158,12 +163,11 @@ class Claimer(discord.Client):
                             log(f"comp.click() failed — waiting for modal independently")
                             interaction = None
                         # Wait briefly for Discord to dispatch the modal
-                        await asyncio.sleep(0.5)
+                        await asyncio.sleep(0.3)
                         modal = getattr(interaction, 'modal', None) if interaction else None
                         if modal is None:
-                            # Fallback: wait for any modal event (short timeout)
                             try:
-                                modal = await asyncio.wait_for(self.wait_for('modal', timeout=3.0), timeout=3.0)
+                                modal = await asyncio.wait_for(modal_task, timeout=3.0)
                             except (asyncio.TimeoutError, Exception):
                                 log(f"Modal not received for msg={message.id} — enter code manually (code in clipboard)")
                                 return
