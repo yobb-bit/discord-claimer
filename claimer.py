@@ -12,7 +12,19 @@ CLICK_DELAY_MIN = float(os.environ.get("CLICK_DELAY_MIN", "2.0"))
 CLICK_DELAY_MAX = float(os.environ.get("CLICK_DELAY_MAX", "5.0"))
 CODE_DELAY_MIN = float(os.environ.get("CODE_DELAY_MIN", "1.0"))
 CODE_DELAY_MAX = float(os.environ.get("CODE_DELAY_MAX", "3.0"))
-FORCE_CLAIM_ITEMS = {x.strip().lower() for x in os.environ.get("FORCE_CLAIM_ITEMS", "").split(",") if x.strip()}
+FORCE_CLAIM_ITEMS = {}
+for x in os.environ.get("FORCE_CLAIM_ITEMS", "").split(","):
+    x = x.strip().lower()
+    if not x:
+        continue
+    if ":" in x:
+        name, qty = x.split(":", 1)
+        try:
+            FORCE_CLAIM_ITEMS[name.strip()] = int(qty.strip())
+        except ValueError:
+            FORCE_CLAIM_ITEMS[name.strip()] = 999999
+    else:
+        FORCE_CLAIM_ITEMS[x] = 999999
 IGNORE_UNLESS_INCLUDED_CHANNELS = set()
 for ch in os.environ.get("CHANNEL_IDS", "").split(","):
     ch = ch.strip()
@@ -40,21 +52,21 @@ def get_payout(message):
 
 
 def get_items(message):
-    """Extract item names from embed description lines like '1x ItemName ($X.XX)'."""
+    """Extract (item_name, qty) pairs from embed description lines like '2x ItemName ($X.XX)'."""
     items = []
     for e in message.embeds:
         # Check description lines
         desc = e.description or ""
         for line in desc.split("\n"):
-            m = re.match(r"\s*\d+x\s+(.+?)\s+\(\$", line, re.I)
+            m = re.match(r"\s*(\d+)x\s+(.+?)\s+\(\$", line, re.I)
             if m:
-                items.append(m.group(1).strip().lower())
+                items.append((m.group(2).strip().lower(), int(m.group(1))))
         # Also check field values (StockMe puts items in fields)
         for f in e.fields:
             for line in (f.value or "").split("\n"):
-                m = re.match(r"\s*\d+x\s+(.+?)\s+\(\$", line, re.I)
+                m = re.match(r"\s*(\d+)x\s+(.+?)\s+\(\$", line, re.I)
                 if m:
-                    items.append(m.group(1).strip().lower())
+                    items.append((m.group(2).strip().lower(), int(m.group(1))))
     return items
 
 
@@ -237,12 +249,11 @@ class Claimer(discord.Client):
                     items = get_items(message)
                     if items:
                         all_included = all(
-                            any(item in force_item or force_item in item
-                                for force_item in FORCE_CLAIM_ITEMS)
-                            for item in items
+                            name in FORCE_CLAIM_ITEMS and offer_qty <= FORCE_CLAIM_ITEMS[name]
+                            for name, offer_qty in items
                         )
                         if not all_included:
-                            log(f"IGNORE_UNLESS_INCLUDED skip msg={message.id} items={items} (not all in FORCE_CLAIM_ITEMS)")
+                            log(f"IGNORE_UNLESS_INCLUDED skip msg={message.id} items={items} (not in FORCE_CLAIM_ITEMS)")
                             continue
 
                 # Check if message contains any force-claim item (bypasses min payout)
@@ -250,9 +261,8 @@ class Claimer(discord.Client):
                 items = get_items(message)
                 if items and FORCE_CLAIM_ITEMS:
                     force_claim_item = all(
-                        any(item in force_item or force_item in item
-                            for force_item in FORCE_CLAIM_ITEMS)
-                        for item in items
+                        name in FORCE_CLAIM_ITEMS and offer_qty <= FORCE_CLAIM_ITEMS[name]
+                        for name, offer_qty in items
                     )
 
                 if payout is not None and not force_claim_item and payout < MIN_PAYOUT:
