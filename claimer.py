@@ -13,7 +13,13 @@ CLICK_DELAY_MAX = float(os.environ.get("CLICK_DELAY_MAX", "5.0"))
 CODE_DELAY_MIN = float(os.environ.get("CODE_DELAY_MIN", "1.0"))
 CODE_DELAY_MAX = float(os.environ.get("CODE_DELAY_MAX", "3.0"))
 FORCE_CLAIM_ITEMS = {x.strip().lower() for x in os.environ.get("FORCE_CLAIM_ITEMS", "").split(",") if x.strip()}
-IGNORE_UNLESS_INCLUDED_CHANNELS = {int(x) for x in os.environ.get("IGNORE_UNLESS_INCLUDED_CHANNELS", "").split(",") if x.strip()}
+IGNORE_UNLESS_INCLUDED_CHANNELS = set()
+for ch in os.environ.get("CHANNEL_IDS", "").split(","):
+    ch = ch.strip()
+    if ch:
+        val = os.environ.get(f"IGNORE_UNLESS_INCLUDED_{ch}", "False")
+        if val.lower() == "true":
+            IGNORE_UNLESS_INCLUDED_CHANNELS.add(int(ch))
 AUTO_CODE = os.environ.get("AUTO_CODE", "true").lower() == "true"
 CLIPBOARD_CODES = os.environ.get("CLIPBOARD_CODES", "true").lower() == "true"
 clicked = set()
@@ -37,11 +43,18 @@ def get_items(message):
     """Extract item names from embed description lines like '1x ItemName ($X.XX)'."""
     items = []
     for e in message.embeds:
+        # Check description lines
         desc = e.description or ""
         for line in desc.split("\n"):
             m = re.match(r"\s*\d+x\s+(.+?)\s+\(\$", line, re.I)
             if m:
                 items.append(m.group(1).strip().lower())
+        # Also check field values (StockMe puts items in fields)
+        for f in e.fields:
+            for line in (f.value or "").split("\n"):
+                m = re.match(r"\s*\d+x\s+(.+?)\s+\(\$", line, re.I)
+                if m:
+                    items.append(m.group(1).strip().lower())
     return items
 
 
