@@ -15,7 +15,7 @@ class ClaimerGUI:
     def __init__(self, root):
         self.root = root
         self.root.title("Discord Claimer")
-        self.root.geometry("820x720")
+        self.root.geometry("900x800")
         self.root.resizable(False, False)
 
         self.process = None
@@ -116,7 +116,7 @@ class ClaimerGUI:
         # Log output
         row += 1
         tk.Label(root, text="Live Logs:").grid(row=row, column=0, sticky="nw", padx=8, pady=3)
-        self.log_text = scrolledtext.ScrolledText(root, width=90, height=24, state=tk.DISABLED, font=("Monaco", 10))
+        self.log_text = scrolledtext.ScrolledText(root, width=98, height=28, state=tk.DISABLED, font=("Monaco", 10))
         self.log_text.grid(row=row, column=1, padx=8, pady=3)
 
         # Status
