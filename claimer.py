@@ -14,6 +14,7 @@ CODE_DELAY_MIN = float(os.environ.get("CODE_DELAY_MIN", "1.0"))
 CODE_DELAY_MAX = float(os.environ.get("CODE_DELAY_MAX", "3.0"))
 FORCE_CLAIM_ITEMS = {x.strip().lower() for x in os.environ.get("FORCE_CLAIM_ITEMS", "").split(",") if x.strip()}
 EXCLUDE_ITEMS = {x.strip().lower() for x in os.environ.get("EXCLUDE_ITEMS", "").split(",") if x.strip()}
+CLIPBOARD_CODES = os.environ.get("CLIPBOARD_CODES", "true").lower() == "true"
 AUTO_CODE = os.environ.get("AUTO_CODE", "true").lower() == "true"
 clicked = set()
 
@@ -60,6 +61,41 @@ def get_code(message):
     return None
 
 
+def copy_to_clipboard(text):
+    """Copy text to macOS clipboard using pbcopy."""
+    import subprocess
+    try:
+        proc = subprocess.Popen(['pbcopy'], stdin=subprocess.PIPE)
+        proc.communicate(input=text.encode(), timeout=5)
+        return True
+    except Exception as e:
+        log(f"CLIPBOARD error: {e}")
+        return False
+
+
+def extract_2digit_code(message):
+    """Find any standalone 2-digit number in message content or embeds."""
+    texts = []
+    if message.content:
+        texts.append(message.content)
+    for e in message.embeds:
+        if e.title:
+            texts.append(e.title)
+        if e.description:
+            texts.append(e.description)
+        for f in e.fields:
+            if f.name:
+                texts.append(f.name)
+            if f.value:
+                texts.append(f.value)
+    for text in texts:
+        cleaned = text.replace("**", "").replace("*", "").replace("__", "").replace("_", "").replace("~~", "")
+        m = re.search(r"\b(\d{2})\b", cleaned)
+        if m:
+            return m.group(1)
+    return None
+
+
 class Claimer(discord.Client):
     def __init__(self):
         super().__init__()
@@ -84,7 +120,14 @@ class Claimer(discord.Client):
             log(f"Too late / already claimed — moving on")
             return
 
-        # Handle "Enter code X" messages — auto-fill and submit the code
+        # Auto-copy any 2-digit code to clipboard (option 2: manual entry)
+        if CLIPBOARD_CODES:
+            clip_code = extract_2digit_code(message)
+            if clip_code:
+                copy_to_clipboard(clip_code)
+                log(f"CLIPBOARD copied code {clip_code} from msg={message.id}")
+
+        # Handle "Enter code X" messages — auto-fill and submit the code (option 1: auto)
         code = get_code(message)
         if code and AUTO_CODE:
             log(f"Got code {code} for msg={message.id}")

@@ -15,7 +15,7 @@ class ClaimerGUI:
     def __init__(self, root):
         self.root = root
         self.root.title("Discord Claimer")
-        self.root.geometry("640x650")
+        self.root.geometry("700x650")
         self.root.resizable(False, False)
 
         self.process = None
@@ -78,10 +78,15 @@ class ClaimerGUI:
                                               variable=self.auto_code_var)
         self.auto_code_check.grid(row=3, column=0, columnspan=4, sticky="w", padx=4, pady=2)
 
-        tk.Label(settings_frame, text="FORCE_CLAIM_ITEMS (names):").grid(row=4, column=0, sticky="w", padx=4, pady=2)
+        self.clipboard_code_var = tk.BooleanVar(value=True)
+        self.clipboard_code_check = tk.Checkbutton(settings_frame, text="CLIPBOARD_CODES (auto-copy any 2-digit code)",
+                                                   variable=self.clipboard_code_var)
+        self.clipboard_code_check.grid(row=4, column=0, columnspan=4, sticky="w", padx=4, pady=2)
+
+        tk.Label(settings_frame, text="FORCE_CLAIM_ITEMS (names):").grid(row=5, column=0, sticky="w", padx=4, pady=2)
         self.force_claim_entry = tk.Entry(settings_frame, width=60)
         self.force_claim_entry.insert(0, "Mystery 1B/s+ Brainrot")
-        self.force_claim_entry.grid(row=4, column=1, columnspan=3, sticky="w", padx=4, pady=2)
+        self.force_claim_entry.grid(row=5, column=1, columnspan=3, sticky="w", padx=4, pady=2)
         tk.Label(settings_frame, text="(comma-separated, bypasses MIN_PAYOUT)", fg="#666", font=("Arial", 8)).grid(row=5, column=0, columnspan=4, sticky="w", padx=4, pady=1)
 
         tk.Label(settings_frame, text="EXCLUDE_ITEMS (names):").grid(row=6, column=0, sticky="w", padx=4, pady=2)
@@ -151,6 +156,8 @@ class ClaimerGUI:
                             self.code_delay_max_entry.insert(0, v)
                         elif k == "AUTO_CODE":
                             self.auto_code_var.set(v.lower() == "true")
+                        elif k == "CLIPBOARD_CODES":
+                            self.clipboard_code_var.set(v.lower() == "true")
                         elif k == "FORCE_CLAIM_ITEMS":
                             self.force_claim_entry.delete(0, tk.END)
                             self.force_claim_entry.insert(0, v)
@@ -170,6 +177,7 @@ class ClaimerGUI:
             f.write(f"CODE_DELAY_MIN={self.code_delay_min_entry.get()}\n")
             f.write(f"CODE_DELAY_MAX={self.code_delay_max_entry.get()}\n")
             f.write(f"AUTO_CODE={self.auto_code_var.get()}\n")
+            f.write(f"CLIPBOARD_CODES={self.clipboard_code_var.get()}\n")
             f.write(f"FORCE_CLAIM_ITEMS={self.force_claim_entry.get()}\n")
             f.write(f"EXCLUDE_ITEMS={self.exclude_items_entry.get()}\n")
 
@@ -191,6 +199,7 @@ class ClaimerGUI:
         env["CODE_DELAY_MIN"] = self.code_delay_min_entry.get()
         env["CODE_DELAY_MAX"] = self.code_delay_max_entry.get()
         env["AUTO_CODE"] = str(self.auto_code_var.get())
+        env["CLIPBOARD_CODES"] = str(self.clipboard_code_var.get())
         env["FORCE_CLAIM_ITEMS"] = self.force_claim_entry.get()
         env["EXCLUDE_ITEMS"] = self.exclude_items_entry.get()
 
