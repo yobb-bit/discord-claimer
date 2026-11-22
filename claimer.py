@@ -319,6 +319,8 @@ class Claimer(discord.Client):
                                 await asyncio.wait_for(modal.submit(), timeout=2.0)
                             except asyncio.TimeoutError:
                                 log("modal.submit() timed out (expected for self-bot) — code sent, order already claimed")
+                            except discord.InvalidData:
+                                log("modal.submit() InvalidData (expected for self-bot) — code sent, order already claimed")
                             log(f"SUBMITTED code {code} for msg={message.id}")
                         else:
                             log(f"No text input found in modal for msg={message.id}")
