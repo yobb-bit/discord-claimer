@@ -63,16 +63,6 @@ CLIPBOARD_CODES = os.environ.get("CLIPBOARD_CODES", "true").lower() == "true"
 
 clicked = set()
 pending_claims = {}
-channel_stats = {}
-STATS_FILE = os.path.join(os.path.dirname(__file__), "channel_stats.json")
-
-
-def save_channel_stats():
-    try:
-        with open(STATS_FILE, "w") as f:
-            json.dump({str(k): v for k, v in channel_stats.items()}, f, indent=2)
-    except Exception as e:
-        log(f"STATS save error: {e}")
 
 
 def log(msg):
@@ -90,13 +80,16 @@ def get_payout(message):
 
 
 def get_items(message):
+    """Extract (item_name, qty) pairs from embed description lines like '2x ItemName ($X.XX)'."""
     items = []
     for e in message.embeds:
+        # Check description lines
         desc = e.description or ""
         for line in desc.split("\n"):
             m = re.match(r"\s*(\d+)x\s+(.+?)\s+\$\(", line, re.I)
             if m:
                 items.append((m.group(2).strip().lower(), int(m.group(1))))
+        # Also check field values (StockMe puts items in fields)
         for f in e.fields:
             for line in (f.value or "").split("\n"):
                 m = re.match(r"\s*(\d+)x\s+(.+?)\s+\$\(", line, re.I)
@@ -106,6 +99,7 @@ def get_items(message):
 
 
 def get_code(message):
+    """Extract code from 'Enter code X' message (content or embed fields)."""
     texts = []
     if message.content:
         texts.append(message.content)
@@ -119,6 +113,7 @@ def get_code(message):
                 texts.append(f.name)
             if f.value:
                 texts.append(f.value)
+
     for text in texts:
         cleaned = text.replace("**", "").replace("*", "").replace("__", "").replace("_", "").replace("~~", "")
         m = re.search(r"Enter\s+code\s*[:#-]?\s*(\d+)", cleaned, re.I)
@@ -128,6 +123,7 @@ def get_code(message):
 
 
 def copy_to_clipboard(text):
+    """Copy text to macOS clipboard using pbcopy."""
     import subprocess
     try:
         proc = subprocess.Popen(['pbcopy'], stdin=subprocess.PIPE)
@@ -139,6 +135,7 @@ def copy_to_clipboard(text):
 
 
 def extract_2digit_code(message):
+    """Find any standalone 2-digit number in message content or embeds."""
     texts = []
     if message.content:
         texts.append(message.content)
@@ -161,24 +158,16 @@ def extract_2digit_code(message):
 
 
 def build_fulfillment_plan(item_name: str, needed_qty: int):
-    """
-    Auto-discover which accounts have the item.
-    Returns list of {"account": str, "qty": int} sorted by available qty (desc).
-    Uses accounts with most stock first.
-    """
+    """Auto-discover which accounts have the item. Returns list of {"account": str, "qty": int} sorted by available qty (desc)."""
     item_lower = item_name.lower()
     accounts_with_stock = []
     for acc, items in ACCOUNT_INVENTORY.items():
         available = items.get(item_lower, 0)
         if available > 0:
             accounts_with_stock.append((acc, available))
-    
     if not accounts_with_stock:
         return None
-    
-    # Sort by available qty descending (use fullest accounts first)
     accounts_with_stock.sort(key=lambda x: x[1], reverse=True)
-    
     plan = []
     remaining = needed_qty
     for acc, available in accounts_with_stock:
@@ -187,9 +176,8 @@ def build_fulfillment_plan(item_name: str, needed_qty: int):
         take = min(available, remaining)
         plan.append({"account": acc, "qty": take})
         remaining -= take
-    
     if remaining > 0:
-        return None  # Cannot fulfill full quantity across all accounts
+        return None
     return plan
 
 
@@ -220,16 +208,6 @@ def save_inventory_to_env():
         f.writelines(lines)
 
 
-def update_channel_stats(channel_id: int, stat: str, payout: float = 0.0):
-    if channel_id not in channel_stats:
-        channel_stats[channel_id] = {"offers_seen": 0, "claimed": 0, "failed": 0, "too_late": 0, "total_payout": 0.0}
-    if stat in channel_stats[channel_id]:
-        channel_stats[channel_id][stat] += 1
-    if stat == "claimed" and payout:
-        channel_stats[channel_id]["total_payout"] += payout
-    save_channel_stats()
-
-
 class Claimer(discord.Client):
     def __init__(self):
         super().__init__()
@@ -258,25 +236,25 @@ class Claimer(discord.Client):
         if BOT_ONLY and not message.author.bot:
             return
 
+        # DEBUG: log every bot message
         log(f"DEBUG bot_msg id={message.id} content={message.content!r} embeds={[ (e.title or '', e.description or '', [(f.name or '', f.value or '') for f in e.fields]) for e in message.embeds]}")
 
-        if message.embeds:
-            update_channel_stats(message.channel.id, "offers_seen")
-
+        # Handle "Too late / already claimed"
         content_lower = (message.content or "").lower()
         if "too late" in content_lower or "already claimed" in content_lower:
             log(f"Too late / already claimed — moving on")
-            update_channel_stats(message.channel.id, "too_late")
             if message.id in pending_claims:
                 del pending_claims[message.id]
             return
 
+        # Auto-copy any 2-digit code to clipboard (option 2: manual entry)
         if CLIPBOARD_CODES:
             clip_code = extract_2digit_code(message)
             if clip_code:
                 copy_to_clipboard(clip_code)
                 log(f"CLIPBOARD copied code {clip_code} from msg={message.id}")
 
+        # Handle "Enter code X" messages — auto-fill and submit the code (option 1: auto)
         code = get_code(message)
         if code and AUTO_CODE:
             log(f"Got code {code} for msg={message.id}")
@@ -294,18 +272,28 @@ class Claimer(discord.Client):
                         log(f"Ignored button label={comp.label!r} msg={message.id} (not an enter code button)")
                         continue
                     try:
-                        modal_task = asyncio.create_task(self.wait_for('modal', timeout=5.0))
-                        await asyncio.sleep(0.05)
+                        # Start waiting for modal BEFORE clicking, so we don't miss the event
+                        modal_task = asyncio.create_task(
+                            self.wait_for('modal', timeout=5.0)
+                        )
+                        await asyncio.sleep(0.05)  # let the listener register
                         try:
-                            await asyncio.wait_for(comp.click(), timeout=2.0)
-                        except asyncio.TimeoutError:
-                            log("comp.click() timed out (expected for self-bot) — waiting for modal")
-                        try:
-                            modal = await asyncio.wait_for(modal_task, timeout=3.0)
-                        except asyncio.TimeoutError:
-                            log(f"Modal not received for msg={message.id} — enter manually (code in clipboard)")
-                            return
+                            interaction = await asyncio.wait_for(comp.click(), timeout=3.0)
+                            log(f"Clicking Enter code button... result type={type(interaction).__name__}")
+                        except Exception:
+                            log(f"comp.click() failed — waiting for modal independently")
+                            interaction = None
+                        # Wait briefly for Discord to dispatch the modal
+                        await asyncio.sleep(0.3)
+                        modal = getattr(interaction, 'modal', None) if interaction else None
+                        if modal is None:
+                            try:
+                                modal = await asyncio.wait_for(modal_task, timeout=3.0)
+                            except (asyncio.TimeoutError, Exception):
+                                log(f"Modal not received for msg={message.id} — enter code manually (code in clipboard)")
+                                return
                         log(f"Modal received: title={getattr(modal, 'title', '?')!r}")
+                        # Fill any text inputs in the modal with the code
                         filled = False
                         for m_row in modal.components:
                             for m_comp in m_row.children:
@@ -315,12 +303,7 @@ class Claimer(discord.Client):
                                     log(f"Found text input: label={getattr(m_comp, 'label', '?')!r} filled code {code}")
                         if filled:
                             log(f"Submitting modal...")
-                            try:
-                                await asyncio.wait_for(modal.submit(), timeout=2.0)
-                            except asyncio.TimeoutError:
-                                log("modal.submit() timed out (expected for self-bot) — code sent, order already claimed")
-                            except discord.InvalidData:
-                                log("modal.submit() InvalidData (expected for self-bot) — code sent, order already claimed")
+                            await asyncio.wait_for(modal.submit(), timeout=5.0)
                             log(f"SUBMITTED code {code} for msg={message.id}")
                         else:
                             log(f"No text input found in modal for msg={message.id}")
@@ -330,6 +313,7 @@ class Claimer(discord.Client):
                         log(f"FAILED code submit msg={message.id} error={type(e).__name__}: {e} — enter manually (code in clipboard)")
             return
 
+        # Handle "Claimed! Your ticket opens when the buyer is ready." — success confirmation
         if message.content and "Claimed! Your ticket opens when the buyer is ready" in message.content:
             log(f"CLAIM CONFIRMED msg={message.id}")
             if message.id in pending_claims:
@@ -339,13 +323,13 @@ class Claimer(discord.Client):
                 payout = claim.get("payout")
                 if fulfillment_plan:
                     execute_fulfillment_plan([{"account": p["account"], "item": item, "qty": p["qty"]} for p in fulfillment_plan])
-                    update_channel_stats(message.channel.id, "claimed", payout or 0.0)
                     accounts_str = ", ".join(f"{p['account']}x{p['qty']}" for p in fulfillment_plan)
                     log(f"DELIVERY READY: {item} x{sum(p['qty'] for p in fulfillment_plan)} from [{accounts_str}] (payout: ${payout})")
             else:
                 log(f"Claim confirmed but no pending claim tracked for msg={message.id}")
             return
 
+        # Handle offer messages with claim buttons
         if message.id in clicked:
             return
         for row in message.components:
@@ -360,6 +344,7 @@ class Claimer(discord.Client):
                     continue
                 payout = get_payout(message)
 
+                # Check if message channel is on ignore-unless-included list
                 if message.channel.id in IGNORE_UNLESS_INCLUDED_CHANNELS:
                     items = get_items(message)
                     if items:
@@ -403,11 +388,7 @@ class Claimer(discord.Client):
                 log(f"delaying {delay:.2f}s before click msg={message.id}")
                 await asyncio.sleep(delay)
                 try:
-                    # Fire-and-forget click: don't await interaction_finish (never comes for self-bots)
-                    try:
-                        await asyncio.wait_for(comp.click(), timeout=2.0)
-                    except asyncio.TimeoutError:
-                        log("comp.click() timed out (expected for self-bot) — continuing")
+                    await comp.click()
                     log(f"SUCCESS clicked msg={message.id} payout={payout}")
                     if can_fulfill_offer and matched_item and fulfillment_plan:
                         pending_claims[message.id] = {
@@ -420,7 +401,6 @@ class Claimer(discord.Client):
                         log(f"Waiting for code entry for msg={message.id}")
                 except discord.HTTPException as e:
                     log(f"FAILED click msg={message.id} error={e}")
-                    update_channel_stats(message.channel.id, "failed")
                 break
 
 
