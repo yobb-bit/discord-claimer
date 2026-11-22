@@ -7,6 +7,7 @@ import threading
 import os
 import re
 import json
+from datetime import datetime
 
 PROJECT_DIR = os.path.expanduser("~/discord-claimer")
 VENV_PYTHON = os.path.join(PROJECT_DIR, "venv", "bin", "python")
@@ -182,21 +183,14 @@ class ClaimerGUI:
         instr = tk.LabelFrame(parent, text="Instructions", padx=8, pady=6)
         instr.grid(row=0, column=0, sticky="ew", padx=8, pady=8)
         tk.Label(instr, text="1. Define inventory per Roblox account (matches Chrome profile folder names in ~/roblox-profiles/)\n"
-                             "2. Map each force-claim item to the account that holds it\n"
-                             "3. Quantities auto-decrement on successful claim\n"
+                             "2. Bot auto-discovers which accounts have each item — no mapping needed\n"
+                             "3. Quantities auto-decrement on successful claim (split across accounts if needed)\n"
                              "4. Changes saved to .env on START and after each claim",
                  fg="#555", font=("Arial", 9), justify="left").grid(row=0, column=0, sticky="w", padx=4)
 
-        # Two panes: Inventory + Mapping
-        panes = tk.Frame(parent)
-        panes.grid(row=1, column=0, sticky="nsew", padx=8, pady=4)
-        panes.columnconfigure(0, weight=1)
-        panes.columnconfigure(1, weight=1)
-        panes.rowconfigure(0, weight=1)
-
-        # Left: Per-account inventory
-        inv_frame = tk.LabelFrame(panes, text="Per-Account Inventory", padx=6, pady=6)
-        inv_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
+        # Per-account inventory (full width)
+        inv_frame = tk.LabelFrame(parent, text="Per-Account Inventory", padx=6, pady=6)
+        inv_frame.grid(row=1, column=0, sticky="nsew", padx=8, pady=4)
         inv_frame.columnconfigure(0, weight=1)
         inv_frame.rowconfigure(1, weight=1)
 
@@ -217,11 +211,11 @@ class ClaimerGUI:
         inv_table_frame.columnconfigure(0, weight=1)
         inv_table_frame.rowconfigure(0, weight=1)
 
-        self.inv_tree = ttk.Treeview(inv_table_frame, columns=("item", "qty"), show="headings", height=12)
+        self.inv_tree = ttk.Treeview(inv_table_frame, columns=("item", "qty"), show="headings", height=15)
         self.inv_tree.heading("item", text="Item Name")
         self.inv_tree.heading("qty", text="Qty")
-        self.inv_tree.column("item", width=250, anchor="w")
-        self.inv_tree.column("qty", width=60, anchor="center")
+        self.inv_tree.column("item", width=400, anchor="w")
+        self.inv_tree.column("qty", width=80, anchor="center")
         self.inv_tree.grid(row=0, column=0, sticky="nsew")
 
         inv_y_scroll = ttk.Scrollbar(inv_table_frame, orient="vertical", command=self.inv_tree.yview)
@@ -234,31 +228,8 @@ class ClaimerGUI:
         tk.Button(inv_btns, text="Edit Qty", command=self.edit_inventory_item).pack(side=tk.LEFT, padx=2)
         tk.Button(inv_btns, text="− Remove Item", command=self.remove_inventory_item).pack(side=tk.LEFT, padx=2)
 
-        # Right: Item → Account mapping
-        map_frame = tk.LabelFrame(panes, text="Item → Account Mapping (which account fulfills each item)", padx=6, pady=6)
-        map_frame.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
-        map_frame.columnconfigure(0, weight=1)
-        map_frame.rowconfigure(1, weight=1)
-
-        self.map_tree = ttk.Treeview(map_frame, columns=("item", "account"), show="headings", height=12)
-        self.map_tree.heading("item", text="Force-Claim Item")
-        self.map_tree.heading("account", text="Account")
-        self.map_tree.column("item", width=220, anchor="w")
-        self.map_tree.column("account", width=120, anchor="center")
-        self.map_tree.grid(row=1, column=0, sticky="nsew")
-
-        map_y_scroll = ttk.Scrollbar(map_frame, orient="vertical", command=self.map_tree.yview)
-        map_y_scroll.grid(row=1, column=1, sticky="ns")
-        self.map_tree.configure(yscrollcommand=map_y_scroll.set)
-
-        map_btns = tk.Frame(map_frame)
-        map_btns.grid(row=2, column=0, sticky="ew", pady=(4, 0))
-        tk.Button(map_btns, text="+ Add Mapping", command=self.add_item_mapping).pack(side=tk.LEFT, padx=2)
-        tk.Button(map_btns, text="Edit", command=self.edit_item_mapping).pack(side=tk.LEFT, padx=2)
-        tk.Button(map_btns, text="− Remove", command=self.remove_item_mapping).pack(side=tk.LEFT, padx=2)
-
         # Save button for inventory tab
-        tk.Button(parent, text="Save Inventory & Mapping to .env", command=self.save_inventory_from_gui,
+        tk.Button(parent, text="Save Inventory to .env", command=self.save_inventory_from_gui,
                   bg="#2196F3", fg="white", font=("Arial", 10, "bold")).grid(row=2, column=0, pady=8)
 
     def build_log_tab(self, parent):
@@ -371,7 +342,7 @@ class ClaimerGUI:
         for i, cid in enumerate(ids):
             var = old_vars.get(str(cid), tk.BooleanVar(value=False))
             self.channel_ignore_vars[str(cid)] = var
-            label = f"Ignore items in ch ...{str(cid)[-6:]} unless all on force-claim list"
+            label = f"Ignore items in ch ...{str(cid)[-6:]} unless all in claimable inventory"
             tk.Checkbutton(self.channels_inner, text=label, variable=var).grid(
                 row=i, column=0, sticky="w", padx=4, pady=1)
         self.save_feedback_var.set("")
@@ -391,10 +362,8 @@ class ClaimerGUI:
     # ==================== INVENTORY TAB LOGIC ====================
 
     def load_inventory_data(self):
-        """Load ACCOUNT_INVENTORY and ITEM_ACCOUNT_MAP from .env into GUI."""
-        # Load from claimer module's parsed env (we'll re-parse here)
+        """Load ACCOUNT_INVENTORY from .env into GUI."""
         self.gui_inventory = {}
-        self.gui_item_account_map = {}
         
         if os.path.exists(ENV_FILE):
             with open(ENV_FILE) as f:
@@ -407,11 +376,6 @@ class ClaimerGUI:
                             self.gui_inventory = json.loads(v)
                         except json.JSONDecodeError:
                             self.gui_inventory = {}
-                    elif k == "ITEM_ACCOUNT_MAP":
-                        try:
-                            self.gui_item_account_map = json.loads(v)
-                        except json.JSONDecodeError:
-                            self.gui_item_account_map = {}
         
         # Populate account combo
         accounts = list(self.gui_inventory.keys())
@@ -419,9 +383,6 @@ class ClaimerGUI:
         if accounts:
             self.inv_account_var.set(accounts[0])
             self.on_inventory_account_change()
-        
-        # Populate mapping tree
-        self.refresh_mapping_tree()
 
     def on_inventory_account_change(self, event=None):
         """Refresh inventory tree for selected account."""
@@ -430,15 +391,6 @@ class ClaimerGUI:
         if account in self.gui_inventory:
             for item, qty in sorted(self.gui_inventory[account].items()):
                 self.inv_tree.insert("", "end", values=(item, qty))
-
-    def refresh_mapping_tree(self):
-        self.map_tree.delete(*self.map_tree.get_children())
-        for item, account_list in sorted(self.gui_item_account_map.items()):
-            if isinstance(account_list, list):
-                account_str = " → ".join(account_list)
-            else:
-                account_str = str(account_list)
-            self.map_tree.insert("", "end", values=(item, account_str))
 
     def add_inventory_account(self):
         name = tk.simpledialog.askstring("Add Account", "Account name (folder name in ~/roblox-profiles/):")
@@ -454,15 +406,12 @@ class ClaimerGUI:
             return
         if messagebox.askyesno("Remove Account", f"Remove account '{account}' and all its items?"):
             del self.gui_inventory[account]
-            # Also remove from mapping
-            self.gui_item_account_map = {k: v for k, v in self.gui_item_account_map.items() if v != account}
             self.inv_account_combo["values"] = list(self.gui_inventory.keys())
             if self.gui_inventory:
                 self.inv_account_var.set(list(self.gui_inventory.keys())[0])
             else:
                 self.inv_account_var.set("")
             self.on_inventory_account_change()
-            self.refresh_mapping_tree()
 
     def add_inventory_item(self):
         account = self.inv_account_var.get()
@@ -506,165 +455,8 @@ class ClaimerGUI:
             del self.gui_inventory[account][item.lower()]
             self.on_inventory_account_change()
 
-    def add_item_mapping(self):
-        # Get items from inventory (all items across all accounts with qty > 0)
-        inventory_items = set()
-        for acc, items in self.gui_inventory.items():
-            for item, qty in items.items():
-                if qty > 0:
-                    inventory_items.add(item)
-        force_items = sorted(inventory_items)
-        accounts = list(self.gui_inventory.keys())
-        
-        if not force_items or not accounts:
-            messagebox.showerror("Error", "Need force-claim items and at least one account")
-            return
-        
-        dialog = tk.Toplevel(self.root)
-        dialog.title("Add Item → Account Mapping (select multiple for split fulfillment)")
-        dialog.geometry("400x350")
-        dialog.transient(self.root)
-        dialog.grab_set()
-        
-        tk.Label(dialog, text="Item:").grid(row=0, column=0, sticky="w", padx=8, pady=8)
-        item_var = tk.StringVar()
-        item_combo = ttk.Combobox(dialog, textvariable=item_var, values=force_items, state="readonly")
-        item_combo.grid(row=0, column=1, padx=8, pady=8, sticky="ew")
-        
-        tk.Label(dialog, text="Accounts (select in fulfillment order):").grid(row=1, column=0, sticky="nw", padx=8, pady=8)
-        
-        # Listbox with multi-select
-        lb_frame = tk.Frame(dialog)
-        lb_frame.grid(row=1, column=1, sticky="nsew", padx=8, pady=8)
-        dialog.columnconfigure(1, weight=1)
-        dialog.rowconfigure(1, weight=1)
-        lb_frame.columnconfigure(0, weight=1)
-        lb_frame.rowconfigure(0, weight=1)
-        
-        acc_listbox = tk.Listbox(lb_frame, selectmode=tk.EXTENDED, height=8)
-        for acc in accounts:
-            acc_listbox.insert(tk.END, acc)
-        acc_listbox.grid(row=0, column=0, sticky="nsew")
-        
-        lb_scroll = ttk.Scrollbar(lb_frame, orient="vertical", command=acc_listbox.yview)
-        lb_scroll.grid(row=0, column=1, sticky="ns")
-        acc_listbox.configure(yscrollcommand=lb_scroll.set)
-        
-        # Order buttons
-        order_frame = tk.Frame(dialog)
-        order_frame.grid(row=2, column=1, sticky="e", pady=4)
-        def move_up():
-            sel = acc_listbox.curselection()
-            for idx in sel:
-                if idx > 0:
-                    val = acc_listbox.get(idx)
-                    acc_listbox.delete(idx)
-                    acc_listbox.insert(idx-1, val)
-                    acc_listbox.selection_set(idx-1)
-        def move_down():
-            sel = acc_listbox.curselection()
-            for idx in reversed(sel):
-                if idx < acc_listbox.size() - 1:
-                    val = acc_listbox.get(idx)
-                    acc_listbox.delete(idx)
-                    acc_listbox.insert(idx+1, val)
-                    acc_listbox.selection_set(idx+1)
-        tk.Button(order_frame, text="↑ Up", command=move_up).pack(side=tk.LEFT, padx=2)
-        tk.Button(order_frame, text="↓ Down", command=move_down).pack(side=tk.LEFT, padx=2)
-        
-        def on_ok():
-            item = item_var.get().lower()
-            selected_indices = acc_listbox.curselection()
-            if item and selected_indices:
-                selected_accounts = [acc_listbox.get(i) for i in selected_indices]
-                self.gui_item_account_map[item] = selected_accounts
-                self.refresh_mapping_tree()
-                dialog.destroy()
-        
-        tk.Button(dialog, text="Add", command=on_ok).grid(row=3, column=0, columnspan=2, pady=12)
-
-    def edit_item_mapping(self):
-        selection = self.map_tree.selection()
-        if not selection:
-            return
-        item = self.map_tree.item(selection[0])["values"][0]
-        # Current mapping could be string (old) or list (new)
-        current_val = self.gui_item_account_map.get(item.lower(), [])
-        if isinstance(current_val, str):
-            current_accounts = [current_val]
-        else:
-            current_accounts = current_val
-        accounts = list(self.gui_inventory.keys())
-        
-        dialog = tk.Toplevel(self.root)
-        dialog.title(f"Edit Mapping: {item}")
-        dialog.geometry("400x350")
-        dialog.transient(self.root)
-        dialog.grab_set()
-        
-        tk.Label(dialog, text=f"Item: {item}").grid(row=0, column=0, columnspan=2, padx=8, pady=8)
-        tk.Label(dialog, text="Accounts (select in fulfillment order):").grid(row=1, column=0, sticky="nw", padx=8, pady=8)
-        
-        lb_frame = tk.Frame(dialog)
-        lb_frame.grid(row=1, column=1, sticky="nsew", padx=8, pady=8)
-        dialog.columnconfigure(1, weight=1)
-        dialog.rowconfigure(1, weight=1)
-        lb_frame.columnconfigure(0, weight=1)
-        lb_frame.rowconfigure(0, weight=1)
-        
-        acc_listbox = tk.Listbox(lb_frame, selectmode=tk.EXTENDED, height=8)
-        for acc in accounts:
-            acc_listbox.insert(tk.END, acc)
-            if acc in current_accounts:
-                acc_listbox.selection_set(acc_listbox.size() - 1)
-        acc_listbox.grid(row=0, column=0, sticky="nsew")
-        
-        lb_scroll = ttk.Scrollbar(lb_frame, orient="vertical", command=acc_listbox.yview)
-        lb_scroll.grid(row=0, column=1, sticky="ns")
-        acc_listbox.configure(yscrollcommand=lb_scroll.set)
-        
-        order_frame = tk.Frame(dialog)
-        order_frame.grid(row=2, column=1, sticky="e", pady=4)
-        def move_up():
-            sel = acc_listbox.curselection()
-            for idx in sel:
-                if idx > 0:
-                    val = acc_listbox.get(idx)
-                    acc_listbox.delete(idx)
-                    acc_listbox.insert(idx-1, val)
-                    acc_listbox.selection_set(idx-1)
-        def move_down():
-            sel = acc_listbox.curselection()
-            for idx in reversed(sel):
-                if idx < acc_listbox.size() - 1:
-                    val = acc_listbox.get(idx)
-                    acc_listbox.delete(idx)
-                    acc_listbox.insert(idx+1, val)
-                    acc_listbox.selection_set(idx+1)
-        tk.Button(order_frame, text="↑ Up", command=move_up).pack(side=tk.LEFT, padx=2)
-        tk.Button(order_frame, text="↓ Down", command=move_down).pack(side=tk.LEFT, padx=2)
-        
-        def on_ok():
-            selected_indices = acc_listbox.curselection()
-            if selected_indices:
-                selected_accounts = [acc_listbox.get(i) for i in selected_indices]
-                self.gui_item_account_map[item.lower()] = selected_accounts
-                self.refresh_mapping_tree()
-                dialog.destroy()
-        
-        tk.Button(dialog, text="Save", command=on_ok).grid(row=3, column=0, columnspan=2, pady=12)
-
-    def remove_item_mapping(self):
-        selection = self.map_tree.selection()
-        if not selection:
-            return
-        item = self.map_tree.item(selection[0])["values"][0]
-        if messagebox.askyesno("Remove Mapping", f"Remove mapping for '{item}'?"):
-            del self.gui_item_account_map[item.lower()]
-            self.refresh_mapping_tree()
-
     def save_inventory_from_gui(self):
-        """Write GUI inventory and mapping to .env"""
+        """Write GUI inventory to .env (no mapping)"""
         if not os.path.exists(ENV_FILE):
             messagebox.showerror("Error", ".env file not found")
             return
@@ -672,17 +464,16 @@ class ClaimerGUI:
         with open(ENV_FILE, "r") as f:
             lines = f.readlines()
         
-        # Remove existing lines
+        # Remove existing ACCOUNT_INVENTORY line (and ITEM_ACCOUNT_MAP if present)
         lines = [l for l in lines if not l.startswith("ACCOUNT_INVENTORY=") and not l.startswith("ITEM_ACCOUNT_MAP=")]
         
         # Add updated
         lines.append(f"ACCOUNT_INVENTORY={json.dumps(self.gui_inventory)}\n")
-        lines.append(f"ITEM_ACCOUNT_MAP={json.dumps(self.gui_item_account_map)}\n")
         
         with open(ENV_FILE, "w") as f:
             f.writelines(lines)
         
-        messagebox.showinfo("Saved", "Inventory and mapping saved to .env")
+        messagebox.showinfo("Saved", "Inventory saved to .env")
         self.save_feedback_var.set("Inventory saved")
         self.root.after(2500, lambda: self.save_feedback_var.set(""))
 
@@ -837,9 +628,8 @@ class ClaimerGUI:
             f.write(f"FORCE_CLAIM_ITEMS={self.get_force_items_string()}\n")
             for cid, var in self.channel_ignore_vars.items():
                 f.write(f"IGNORE_UNLESS_INCLUDED_{cid}={var.get()}\n")
-            # Also save inventory and mapping from GUI
+            # Save inventory from GUI (no mapping)
             f.write(f"ACCOUNT_INVENTORY={json.dumps(self.gui_inventory)}\n")
-            f.write(f"ITEM_ACCOUNT_MAP={json.dumps(self.gui_item_account_map)}\n")
         self.save_feedback_var.set("Settings saved")
         self.root.after(2500, lambda: self.save_feedback_var.set(""))
 
@@ -891,9 +681,8 @@ class ClaimerGUI:
         env["FORCE_CLAIM_ITEMS"] = self.get_force_items_string()
         for cid, var in self.channel_ignore_vars.items():
             env[f"IGNORE_UNLESS_INCLUDED_{cid}"] = str(var.get())
-        # Inventory and mapping from GUI
+        # Inventory from GUI (no mapping)
         env["ACCOUNT_INVENTORY"] = json.dumps(self.gui_inventory)
-        env["ITEM_ACCOUNT_MAP"] = json.dumps(self.gui_item_account_map)
 
         self.process = subprocess.Popen(
             [VENV_PYTHON, CLAIMER_SCRIPT],

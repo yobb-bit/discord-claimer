@@ -14,7 +14,7 @@ CODE_DELAY_MIN = float(os.environ.get("CODE_DELAY_MIN", "1.0"))
 CODE_DELAY_MAX = float(os.environ.get("CODE_DELAY_MAX", "3.0"))
 
 # Per-account inventory: {"account1": {"item_name": qty, ...}, ...}
-# This is the SOURCE OF TRUTH — only items in here with qty > 0 can be claimed
+# SOURCE OF TRUTH — bot auto-discovers which account has what
 ACCOUNT_INVENTORY = {}
 try:
     ACCOUNT_INVENTORY = json.loads(os.environ.get("ACCOUNT_INVENTORY", "{}"))
@@ -25,30 +25,12 @@ try:
 except json.JSONDecodeError:
     ACCOUNT_INVENTORY = {}
 
-# Item -> Account mapping: {"item_name (lower)": ["account1", "account2", ...]}
-# Can map to multiple accounts for split fulfillment
-ITEM_ACCOUNT_MAP = {}
-try:
-    raw_map = json.loads(os.environ.get("ITEM_ACCOUNT_MAP", "{}"))
-    # Normalize: ensure values are lists
-    ITEM_ACCOUNT_MAP = {}
-    for k, v in raw_map.items():
-        k_lower = k.lower()
-        if isinstance(v, list):
-            ITEM_ACCOUNT_MAP[k_lower] = v
-        else:
-            ITEM_ACCOUNT_MAP[k_lower] = [v]  # backward compat: single account -> list
-except json.JSONDecodeError:
-    ITEM_ACCOUNT_MAP = {}
-
-# Derived: total claimable qty per item across ALL mapped accounts
+# Derived: total claimable qty per item across ALL accounts (auto-discovered)
 CLAIMABLE_ITEMS = {}
-for item, accounts in ITEM_ACCOUNT_MAP.items():
-    total = 0
-    for acc in accounts:
-        total += ACCOUNT_INVENTORY.get(acc, {}).get(item, 0)
-    if total > 0:
-        CLAIMABLE_ITEMS[item] = total
+for acc, items in ACCOUNT_INVENTORY.items():
+    for item, qty in items.items():
+        if qty > 0:
+            CLAIMABLE_ITEMS[item] = CLAIMABLE_ITEMS.get(item, 0) + qty
 
 # Fallback: FORCE_CLAIM_ITEMS (only used if ACCOUNT_INVENTORY is empty)
 FORCE_CLAIM_ITEMS = {}
@@ -66,7 +48,6 @@ if not CLAIMABLE_ITEMS:
         else:
             FORCE_CLAIM_ITEMS[x] = 999999
 
-# Which item list to use for claim decisions
 ACTIVE_CLAIM_ITEMS = CLAIMABLE_ITEMS if CLAIMABLE_ITEMS else FORCE_CLAIM_ITEMS
 
 IGNORE_UNLESS_INCLUDED_CHANNELS = set()
@@ -81,7 +62,6 @@ AUTO_CODE = os.environ.get("AUTO_CODE", "true").lower() == "true"
 CLIPBOARD_CODES = os.environ.get("CLIPBOARD_CODES", "true").lower() == "true"
 
 clicked = set()
-# pending_claims: {msg_id: {"item": name, "qty": int, "fulfillment_plan": [{"account": str, "qty": int}, ...], "payout": float}}
 pending_claims = {}
 channel_stats = {}
 
@@ -101,7 +81,6 @@ def get_payout(message):
 
 
 def get_items(message):
-    """Extract (item_name, qty) pairs from embed description lines like '2x ItemName ($X.XX)'."""
     items = []
     for e in message.embeds:
         desc = e.description or ""
@@ -174,28 +153,34 @@ def extract_2digit_code(message):
 
 def build_fulfillment_plan(item_name: str, needed_qty: int):
     """
-    Build a fulfillment plan across multiple accounts.
-    Returns list of {"account": str, "qty": int} or None if cannot fulfill.
-    Uses accounts in ITEM_ACCOUNT_MAP order, taking from each until needed_qty met.
+    Auto-discover which accounts have the item.
+    Returns list of {"account": str, "qty": int} sorted by available qty (desc).
+    Uses accounts with most stock first.
     """
     item_lower = item_name.lower()
-    accounts = ITEM_ACCOUNT_MAP.get(item_lower, [])
-    if not accounts:
+    accounts_with_stock = []
+    for acc, items in ACCOUNT_INVENTORY.items():
+        available = items.get(item_lower, 0)
+        if available > 0:
+            accounts_with_stock.append((acc, available))
+    
+    if not accounts_with_stock:
         return None
+    
+    # Sort by available qty descending (use fullest accounts first)
+    accounts_with_stock.sort(key=lambda x: x[1], reverse=True)
     
     plan = []
     remaining = needed_qty
-    for acc in accounts:
+    for acc, available in accounts_with_stock:
         if remaining <= 0:
             break
-        available = ACCOUNT_INVENTORY.get(acc, {}).get(item_lower, 0)
-        if available > 0:
-            take = min(available, remaining)
-            plan.append({"account": acc, "qty": take})
-            remaining -= take
+        take = min(available, remaining)
+        plan.append({"account": acc, "qty": take})
+        remaining -= take
     
     if remaining > 0:
-        return None  # Cannot fulfill full quantity
+        return None  # Cannot fulfill full quantity across all accounts
     return plan
 
 
@@ -244,11 +229,8 @@ class Claimer(discord.Client):
         if ACCOUNT_INVENTORY:
             total_items = sum(len(items) for items in ACCOUNT_INVENTORY.values())
             log(f"Loaded inventory: {len(ACCOUNT_INVENTORY)} accounts, {total_items} items")
-            # Show claimable items with total qty across accounts
             claimable_str = ", ".join(f"{k}({v})" for k, v in sorted(CLAIMABLE_ITEMS.items())) or "none"
-            log(f"Claimable items: {claimable_str}")
-        if ITEM_ACCOUNT_MAP:
-            log(f"Loaded item->account mapping for {len(ITEM_ACCOUNT_MAP)} items")
+            log(f"Auto-discovered claimable items: {claimable_str}")
         if not ACCOUNT_INVENTORY and FORCE_CLAIM_ITEMS:
             log(f"FALLBACK MODE: using FORCE_CLAIM_ITEMS ({len(FORCE_CLAIM_ITEMS)} items)")
 
@@ -323,7 +305,10 @@ class Claimer(discord.Client):
                                     log(f"Found text input: label={getattr(m_comp, 'label', '?')!r} filled code {code}")
                         if filled:
                             log(f"Submitting modal...")
-                            await asyncio.wait_for(modal.submit(), timeout=5.0)
+                            try:
+                                await asyncio.wait_for(modal.submit(), timeout=2.0)
+                            except asyncio.TimeoutError:
+                                log("modal.submit() timed out (expected for self-bot) — code sent, order already claimed")
                             log(f"SUBMITTED code {code} for msg={message.id}")
                         else:
                             log(f"No text input found in modal for msg={message.id}")
@@ -363,7 +348,6 @@ class Claimer(discord.Client):
                     continue
                 payout = get_payout(message)
 
-                # IGNORE_UNLESS_INCLUDED: all items in offer must be in ACTIVE_CLAIM_ITEMS with sufficient total qty
                 if message.channel.id in IGNORE_UNLESS_INCLUDED_CHANNELS:
                     items = get_items(message)
                     if items:
@@ -375,7 +359,6 @@ class Claimer(discord.Client):
                             log(f"IGNORE_UNLESS_INCLUDED skip msg={message.id} items={items} (not in claimable items)")
                             continue
 
-                # Check if we can fulfill this offer from inventory (possibly split across accounts)
                 items = get_items(message)
                 matched_item = None
                 matched_qty = 0
@@ -408,7 +391,11 @@ class Claimer(discord.Client):
                 log(f"delaying {delay:.2f}s before click msg={message.id}")
                 await asyncio.sleep(delay)
                 try:
-                    await comp.click()
+                    # Fire-and-forget click: don't await interaction_finish (never comes for self-bots)
+                    try:
+                        await asyncio.wait_for(comp.click(), timeout=2.0)
+                    except asyncio.TimeoutError:
+                        log("comp.click() timed out (expected for self-bot) — continuing")
                     log(f"SUCCESS clicked msg={message.id} payout={payout}")
                     if can_fulfill_offer and matched_item and fulfillment_plan:
                         pending_claims[message.id] = {
