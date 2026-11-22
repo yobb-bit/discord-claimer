@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import tkinter as tk
-from tkinter import messagebox, scrolledtext, filedialog
+from tkinter import messagebox, scrolledtext, filedialog, simpledialog
+import tkinter.ttk as ttk
 import subprocess
 import threading
 import os
@@ -30,7 +31,7 @@ class ClaimerGUI:
         self.root.rowconfigure(6, weight=1)
 
         # Notebook for tabs
-        self.notebook = tk.ttk.Notebook(root)
+        self.notebook = ttk.Notebook(root)
         self.notebook.grid(row=0, column=0, rowspan=7, sticky="nsew", padx=10, pady=8)
 
         # --- Tab 1: Main Settings ---
@@ -204,7 +205,7 @@ class ClaimerGUI:
         acc_sel.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         tk.Label(acc_sel, text="Account:").pack(side=tk.LEFT)
         self.inv_account_var = tk.StringVar()
-        self.inv_account_combo = tk.ttk.Combobox(acc_sel, textvariable=self.inv_account_var, state="readonly", width=20)
+        self.inv_account_combo = ttk.Combobox(acc_sel, textvariable=self.inv_account_var, state="readonly", width=20)
         self.inv_account_combo.pack(side=tk.LEFT, padx=4)
         self.inv_account_combo.bind("<<ComboboxSelected>>", self.on_inventory_account_change)
         tk.Button(acc_sel, text="+ Add Account", command=self.add_inventory_account).pack(side=tk.LEFT, padx=4)
@@ -216,14 +217,14 @@ class ClaimerGUI:
         inv_table_frame.columnconfigure(0, weight=1)
         inv_table_frame.rowconfigure(0, weight=1)
 
-        self.inv_tree = tk.ttk.Treeview(inv_table_frame, columns=("item", "qty"), show="headings", height=12)
+        self.inv_tree = ttk.Treeview(inv_table_frame, columns=("item", "qty"), show="headings", height=12)
         self.inv_tree.heading("item", text="Item Name")
         self.inv_tree.heading("qty", text="Qty")
         self.inv_tree.column("item", width=250, anchor="w")
         self.inv_tree.column("qty", width=60, anchor="center")
         self.inv_tree.grid(row=0, column=0, sticky="nsew")
 
-        inv_y_scroll = tk.ttk.Scrollbar(inv_table_frame, orient="vertical", command=self.inv_tree.yview)
+        inv_y_scroll = ttk.Scrollbar(inv_table_frame, orient="vertical", command=self.inv_tree.yview)
         inv_y_scroll.grid(row=0, column=1, sticky="ns")
         self.inv_tree.configure(yscrollcommand=inv_y_scroll.set)
 
@@ -239,14 +240,14 @@ class ClaimerGUI:
         map_frame.columnconfigure(0, weight=1)
         map_frame.rowconfigure(1, weight=1)
 
-        self.map_tree = tk.ttk.Treeview(map_frame, columns=("item", "account"), show="headings", height=12)
+        self.map_tree = ttk.Treeview(map_frame, columns=("item", "account"), show="headings", height=12)
         self.map_tree.heading("item", text="Force-Claim Item")
         self.map_tree.heading("account", text="Account")
         self.map_tree.column("item", width=220, anchor="w")
         self.map_tree.column("account", width=120, anchor="center")
         self.map_tree.grid(row=1, column=0, sticky="nsew")
 
-        map_y_scroll = tk.ttk.Scrollbar(map_frame, orient="vertical", command=self.map_tree.yview)
+        map_y_scroll = ttk.Scrollbar(map_frame, orient="vertical", command=self.map_tree.yview)
         map_y_scroll.grid(row=1, column=1, sticky="ns")
         self.map_tree.configure(yscrollcommand=map_y_scroll.set)
 
@@ -270,7 +271,7 @@ class ClaimerGUI:
         
         tk.Label(filter_frame, text="Filter:").pack(side=tk.LEFT)
         self.log_filter_var = tk.StringVar(value="All")
-        self.log_filter_combo = tk.ttk.Combobox(filter_frame, textvariable=self.log_filter_var,
+        self.log_filter_combo = ttk.Combobox(filter_frame, textvariable=self.log_filter_var,
                                                  values=["All", "Claims", "Errors", "Codes", "Inventory", "Stats"],
                                                  state="readonly", width=14)
         self.log_filter_combo.pack(side=tk.LEFT, padx=4)
@@ -314,7 +315,7 @@ class ClaimerGUI:
         stats_frame.columnconfigure(0, weight=1)
         stats_frame.rowconfigure(0, weight=1)
 
-        self.stats_tree = tk.ttk.Treeview(stats_frame, 
+        self.stats_tree = ttk.Treeview(stats_frame, 
             columns=("channel", "offers", "claimed", "failed", "too_late", "payout", "claim_rate"),
             show="headings", height=10)
         self.stats_tree.heading("channel", text="Channel ID")
@@ -334,7 +335,7 @@ class ClaimerGUI:
         self.stats_tree.column("claim_rate", width=100, anchor="center")
         self.stats_tree.grid(row=0, column=0, sticky="nsew")
 
-        stats_y_scroll = tk.ttk.Scrollbar(stats_frame, orient="vertical", command=self.stats_tree.yview)
+        stats_y_scroll = ttk.Scrollbar(stats_frame, orient="vertical", command=self.stats_tree.yview)
         stats_y_scroll.grid(row=0, column=1, sticky="ns")
         self.stats_tree.configure(yscrollcommand=stats_y_scroll.set)
 
@@ -519,12 +520,12 @@ class ClaimerGUI:
         
         tk.Label(dialog, text="Item:").grid(row=0, column=0, sticky="w", padx=8, pady=8)
         item_var = tk.StringVar()
-        item_combo = tk.ttk.Combobox(dialog, textvariable=item_var, values=force_items, state="readonly")
+        item_combo = ttk.Combobox(dialog, textvariable=item_var, values=force_items, state="readonly")
         item_combo.grid(row=0, column=1, padx=8, pady=8)
         
         tk.Label(dialog, text="Account:").grid(row=1, column=0, sticky="w", padx=8, pady=8)
         acc_var = tk.StringVar()
-        acc_combo = tk.ttk.Combobox(dialog, textvariable=acc_var, values=accounts, state="readonly")
+        acc_combo = ttk.Combobox(dialog, textvariable=acc_var, values=accounts, state="readonly")
         acc_combo.grid(row=1, column=1, padx=8, pady=8)
         
         def on_ok():
@@ -554,7 +555,7 @@ class ClaimerGUI:
         tk.Label(dialog, text=f"Item: {item}").grid(row=0, column=0, columnspan=2, padx=8, pady=8)
         tk.Label(dialog, text="Account:").grid(row=1, column=0, sticky="w", padx=8)
         acc_var = tk.StringVar(value=current_account)
-        acc_combo = tk.ttk.Combobox(dialog, textvariable=acc_var, values=accounts, state="readonly")
+        acc_combo = ttk.Combobox(dialog, textvariable=acc_var, values=accounts, state="readonly")
         acc_combo.grid(row=1, column=1, padx=8, pady=8)
         
         def on_ok():
