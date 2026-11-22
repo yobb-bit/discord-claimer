@@ -133,13 +133,13 @@ class ClaimerGUI:
         tk.Checkbutton(opts, text="CLIPBOARD_CODES (copy 2-digit codes)",
                        variable=self.clipboard_code_var).pack(side=tk.LEFT, padx=12)
 
-        # Force claim items
-        items_frame = tk.LabelFrame(parent, text="Force-claim items (bypass MIN_PAYOUT when all items match)", padx=8, pady=6)
+        # Force claim items (fallback only — used if Inventory tab is empty)
+        items_frame = tk.LabelFrame(parent, text="Force-claim items (fallback — only used if Inventory tab empty)", padx=8, pady=6)
         items_frame.grid(row=2, column=0, sticky="ew", padx=8, pady=4)
         items_frame.columnconfigure(0, weight=1)
-        tk.Label(items_frame, text="One per line: ItemName or ItemName:qty (no qty = unlimited). Exact name match.",
+        tk.Label(items_frame, text="One per line: ItemName or ItemName:qty. Only used as fallback if per-account inventory is empty.",
                  fg="#555", font=("Arial", 9)).grid(row=0, column=0, sticky="w", padx=2, pady=(0, 4))
-        self.force_items_text = tk.Text(items_frame, height=4, width=80, font=("Monaco", 10), wrap=tk.NONE)
+        self.force_items_text = tk.Text(items_frame, height=3, width=80, font=("Monaco", 10), wrap=tk.NONE)
         self.force_items_text.grid(row=1, column=0, sticky="ew", padx=2)
         fi_scroll = tk.Scrollbar(items_frame, orient="vertical", command=self.force_items_text.yview)
         fi_scroll.grid(row=1, column=1, sticky="ns")
@@ -147,7 +147,7 @@ class ClaimerGUI:
         self.force_items_text.insert("1.0", "Mystery 1B/s+ Brainrot")
 
         # Per-channel ignore toggles
-        self.channels_frame = tk.LabelFrame(parent, text="Per-channel: ignore unless all items are on force-claim list", padx=8, pady=6)
+        self.channels_frame = tk.LabelFrame(parent, text="Per-channel: ignore unless all items are in claimable inventory", padx=8, pady=6)
         self.channels_frame.grid(row=3, column=0, sticky="ew", padx=8, pady=4)
         self.channels_inner = tk.Frame(self.channels_frame)
         self.channels_inner.grid(row=0, column=0, sticky="ew")
@@ -503,9 +503,13 @@ class ClaimerGUI:
             self.on_inventory_account_change()
 
     def add_item_mapping(self):
-        # Get force-claim items as options
-        force_items = [ln.strip() for ln in self.force_items_text.get("1.0", tk.END).strip().splitlines() if ln.strip()]
-        force_items = [i.split(":")[0].strip().lower() for i in force_items]
+        # Get items from inventory (all items across all accounts with qty > 0)
+        inventory_items = set()
+        for acc, items in self.gui_inventory.items():
+            for item, qty in items.items():
+                if qty > 0:
+                    inventory_items.add(item)
+        force_items = sorted(inventory_items)
         accounts = list(self.gui_inventory.keys())
         
         if not force_items or not accounts:
