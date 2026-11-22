@@ -64,6 +64,15 @@ CLIPBOARD_CODES = os.environ.get("CLIPBOARD_CODES", "true").lower() == "true"
 clicked = set()
 pending_claims = {}
 channel_stats = {}
+STATS_FILE = os.path.join(os.path.dirname(__file__), "channel_stats.json")
+
+
+def save_channel_stats():
+    try:
+        with open(STATS_FILE, "w") as f:
+            json.dump({str(k): v for k, v in channel_stats.items()}, f, indent=2)
+    except Exception as e:
+        log(f"STATS save error: {e}")
 
 
 def log(msg):
@@ -218,6 +227,7 @@ def update_channel_stats(channel_id: int, stat: str, payout: float = 0.0):
         channel_stats[channel_id][stat] += 1
     if stat == "claimed" and payout:
         channel_stats[channel_id]["total_payout"] += payout
+    save_channel_stats()
 
 
 class Claimer(discord.Client):

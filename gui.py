@@ -310,7 +310,8 @@ class ClaimerGUI:
         stats_y_scroll.grid(row=0, column=1, sticky="ns")
         self.stats_tree.configure(yscrollcommand=stats_y_scroll.set)
 
-        tk.Button(parent, text="Refresh Stats", command=self.refresh_stats_display).grid(row=2, column=0, pady=8)
+        tk.Button(parent, text="Refresh Stats", command=self.refresh_stats_display).grid(row=2, column=0, pady=8, padx=(0, 4), sticky="e")
+        tk.Button(parent, text="Clear Stats", command=self.clear_stats, bg="#ff9800", fg="white").grid(row=2, column=1, pady=8, padx=(4, 0), sticky="w")
 
     # ==================== UI HELPERS ====================
 
@@ -542,11 +543,35 @@ class ClaimerGUI:
 
     def refresh_stats_display(self):
         self.stats_tree.delete(*self.stats_tree.get_children())
-        # Note: channel_stats lives in claimer.py process, not accessible here
-        # This would need IPC to work fully. For now, show placeholder.
-        self.stats_tree.insert("", "end", values=(
-            "Run bot to see stats", "", "", "", "", "", ""
-        ))
+        stats_file = os.path.join(PROJECT_DIR, "channel_stats.json")
+        if os.path.exists(stats_file):
+            try:
+                with open(stats_file) as f:
+                    stats = json.load(f)
+                for channel_id_str, data in stats.items():
+                    cid = channel_id_str[-6:]
+                    offers = data.get("offers_seen", 0)
+                    claimed = data.get("claimed", 0)
+                    failed = data.get("failed", 0)
+                    too_late = data.get("too_late", 0)
+                    payout = data.get("total_payout", 0.0)
+                    rate = f"{(claimed/offers*100):.1f}%" if offers > 0 else "0%"
+                    self.stats_tree.insert("", "end", values=(
+                        f"...{cid}", offers, claimed, failed, too_late, f"${payout:.2f}", rate
+                    ))
+            except Exception as e:
+                self.stats_tree.insert("", "end", values=("Error loading stats", "", "", "", "", "", ""))
+        else:
+            self.stats_tree.insert("", "end", values=("No stats file yet", "", "", "", "", "", ""))
+
+    def clear_stats(self):
+        stats_file = os.path.join(PROJECT_DIR, "channel_stats.json")
+        if os.path.exists(stats_file):
+            os.remove(stats_file)
+        # Also clear in-memory stats in claimer.py by restarting bot or signaling
+        # For now, just refresh display
+        self.refresh_stats_display()
+        self.log("Channel stats cleared")
 
     # ==================== PERSISTENCE ====================
 
