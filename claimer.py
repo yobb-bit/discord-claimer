@@ -25,22 +25,30 @@ try:
 except json.JSONDecodeError:
     ACCOUNT_INVENTORY = {}
 
-# Item -> Account mapping: {"item_name (lower)": "account_name"}
-# Required: tells bot which account holds each item
+# Item -> Account mapping: {"item_name (lower)": ["account1", "account2", ...]}
+# Can map to multiple accounts for split fulfillment
 ITEM_ACCOUNT_MAP = {}
 try:
-    ITEM_ACCOUNT_MAP = json.loads(os.environ.get("ITEM_ACCOUNT_MAP", "{}"))
-    ITEM_ACCOUNT_MAP = {k.lower(): v for k, v in ITEM_ACCOUNT_MAP.items()}
+    raw_map = json.loads(os.environ.get("ITEM_ACCOUNT_MAP", "{}"))
+    # Normalize: ensure values are lists
+    ITEM_ACCOUNT_MAP = {}
+    for k, v in raw_map.items():
+        k_lower = k.lower()
+        if isinstance(v, list):
+            ITEM_ACCOUNT_MAP[k_lower] = v
+        else:
+            ITEM_ACCOUNT_MAP[k_lower] = [v]  # backward compat: single account -> list
 except json.JSONDecodeError:
     ITEM_ACCOUNT_MAP = {}
 
-# Derived: all claimable items from inventory (qty > 0)
+# Derived: total claimable qty per item across ALL mapped accounts
 CLAIMABLE_ITEMS = {}
-for acc, items in ACCOUNT_INVENTORY.items():
-    for item, qty in items.items():
-        if qty > 0:
-            # Keep max qty across accounts (should only be in one account anyway)
-            CLAIMABLE_ITEMS[item] = max(CLAIMABLE_ITEMS.get(item, 0), qty)
+for item, accounts in ITEM_ACCOUNT_MAP.items():
+    total = 0
+    for acc in accounts:
+        total += ACCOUNT_INVENTORY.get(acc, {}).get(item, 0)
+    if total > 0:
+        CLAIMABLE_ITEMS[item] = total
 
 # Fallback: FORCE_CLAIM_ITEMS (only used if ACCOUNT_INVENTORY is empty)
 FORCE_CLAIM_ITEMS = {}
@@ -73,6 +81,7 @@ AUTO_CODE = os.environ.get("AUTO_CODE", "true").lower() == "true"
 CLIPBOARD_CODES = os.environ.get("CLIPBOARD_CODES", "true").lower() == "true"
 
 clicked = set()
+# pending_claims: {msg_id: {"item": name, "qty": int, "fulfillment_plan": [{"account": str, "qty": int}, ...], "payout": float}}
 pending_claims = {}
 channel_stats = {}
 
@@ -163,22 +172,44 @@ def extract_2digit_code(message):
     return None
 
 
-def can_fulfill(item_name: str, qty: int):
-    """Check if we have the item in inventory. Returns (can_fulfill: bool, account_name: str)."""
+def build_fulfillment_plan(item_name: str, needed_qty: int):
+    """
+    Build a fulfillment plan across multiple accounts.
+    Returns list of {"account": str, "qty": int} or None if cannot fulfill.
+    Uses accounts in ITEM_ACCOUNT_MAP order, taking from each until needed_qty met.
+    """
     item_lower = item_name.lower()
-    account = ITEM_ACCOUNT_MAP.get(item_lower)
-    if not account:
-        return False, ""
-    available = ACCOUNT_INVENTORY.get(account, {}).get(item_lower, 0)
-    return available >= qty, account
+    accounts = ITEM_ACCOUNT_MAP.get(item_lower, [])
+    if not accounts:
+        return None
+    
+    plan = []
+    remaining = needed_qty
+    for acc in accounts:
+        if remaining <= 0:
+            break
+        available = ACCOUNT_INVENTORY.get(acc, {}).get(item_lower, 0)
+        if available > 0:
+            take = min(available, remaining)
+            plan.append({"account": acc, "qty": take})
+            remaining -= take
+    
+    if remaining > 0:
+        return None  # Cannot fulfill full quantity
+    return plan
 
 
-def decrement_inventory(account: str, item_name: str, qty: int):
-    item_lower = item_name.lower()
-    if account in ACCOUNT_INVENTORY and item_lower in ACCOUNT_INVENTORY[account]:
-        ACCOUNT_INVENTORY[account][item_lower] = max(0, ACCOUNT_INVENTORY[account][item_lower] - qty)
-        save_inventory_to_env()
-        log(f"DECREMENTED {account}: {item_name} now {ACCOUNT_INVENTORY[account][item_lower]}")
+def execute_fulfillment_plan(plan: list):
+    """Decrement inventory for each account in the fulfillment plan."""
+    for entry in plan:
+        acc = entry["account"]
+        item = entry["item"]
+        qty = entry["qty"]
+        item_lower = item.lower()
+        if acc in ACCOUNT_INVENTORY and item_lower in ACCOUNT_INVENTORY[acc]:
+            ACCOUNT_INVENTORY[acc][item_lower] = max(0, ACCOUNT_INVENTORY[acc][item_lower] - qty)
+            log(f"DECREMENTED {acc}: {item} now {ACCOUNT_INVENTORY[acc][item_lower]}")
+    save_inventory_to_env()
 
 
 def save_inventory_to_env():
@@ -213,7 +244,9 @@ class Claimer(discord.Client):
         if ACCOUNT_INVENTORY:
             total_items = sum(len(items) for items in ACCOUNT_INVENTORY.values())
             log(f"Loaded inventory: {len(ACCOUNT_INVENTORY)} accounts, {total_items} items")
-            log(f"Claimable items: {', '.join(sorted(CLAIMABLE_ITEMS.keys())) or 'none'}")
+            # Show claimable items with total qty across accounts
+            claimable_str = ", ".join(f"{k}({v})" for k, v in sorted(CLAIMABLE_ITEMS.items())) or "none"
+            log(f"Claimable items: {claimable_str}")
         if ITEM_ACCOUNT_MAP:
             log(f"Loaded item->account mapping for {len(ITEM_ACCOUNT_MAP)} items")
         if not ACCOUNT_INVENTORY and FORCE_CLAIM_ITEMS:
@@ -305,13 +338,13 @@ class Claimer(discord.Client):
             if message.id in pending_claims:
                 claim = pending_claims.pop(message.id)
                 item = claim.get("item")
-                qty = claim.get("qty")
-                account = claim.get("account")
+                fulfillment_plan = claim.get("fulfillment_plan", [])
                 payout = claim.get("payout")
-                if account and item:
-                    decrement_inventory(account, item, qty)
+                if fulfillment_plan:
+                    execute_fulfillment_plan([{"account": p["account"], "item": item, "qty": p["qty"]} for p in fulfillment_plan])
                     update_channel_stats(message.channel.id, "claimed", payout or 0.0)
-                    log(f"DELIVERY READY: {item} x{qty} from {account} (payout: ${payout})")
+                    accounts_str = ", ".join(f"{p['account']}x{p['qty']}" for p in fulfillment_plan)
+                    log(f"DELIVERY READY: {item} x{sum(p['qty'] for p in fulfillment_plan)} from [{accounts_str}] (payout: ${payout})")
             else:
                 log(f"Claim confirmed but no pending claim tracked for msg={message.id}")
             return
@@ -330,7 +363,7 @@ class Claimer(discord.Client):
                     continue
                 payout = get_payout(message)
 
-                # IGNORE_UNLESS_INCLUDED: all items in offer must be in ACTIVE_CLAIM_ITEMS with sufficient qty
+                # IGNORE_UNLESS_INCLUDED: all items in offer must be in ACTIVE_CLAIM_ITEMS with sufficient total qty
                 if message.channel.id in IGNORE_UNLESS_INCLUDED_CHANNELS:
                     items = get_items(message)
                     if items:
@@ -342,29 +375,30 @@ class Claimer(discord.Client):
                             log(f"IGNORE_UNLESS_INCLUDED skip msg={message.id} items={items} (not in claimable items)")
                             continue
 
-                # Check if we can fulfill this offer from inventory
+                # Check if we can fulfill this offer from inventory (possibly split across accounts)
                 items = get_items(message)
                 matched_item = None
                 matched_qty = 0
-                matched_account = None
+                fulfillment_plan = None
                 can_fulfill_offer = False
                 
                 if items and ACTIVE_CLAIM_ITEMS:
                     for name, offer_qty in items:
                         if name in ACTIVE_CLAIM_ITEMS and offer_qty <= ACTIVE_CLAIM_ITEMS[name]:
-                            can_do, account = can_fulfill(name, offer_qty)
-                            if can_do:
+                            plan = build_fulfillment_plan(name, offer_qty)
+                            if plan:
                                 can_fulfill_offer = True
                                 matched_item = name
                                 matched_qty = offer_qty
-                                matched_account = account
+                                fulfillment_plan = plan
                                 break
 
                 if payout is not None and not can_fulfill_offer and payout < MIN_PAYOUT:
                     log(f"skip msg={message.id}, payout ${payout} < ${MIN_PAYOUT}")
                     continue
                 if can_fulfill_offer:
-                    log(f"CLAIM matched inventory msg={message.id} payout={payout} item={matched_item} account={matched_account}")
+                    accounts_str = ", ".join(f"{p['account']}x{p['qty']}" for p in fulfillment_plan)
+                    log(f"CLAIM matched inventory msg={message.id} payout={payout} item={matched_item} plan=[{accounts_str}]")
                 if payout is not None and payout > MAX_PAYOUT:
                     log(f"skip msg={message.id}, payout ${payout} > ${MAX_PAYOUT}")
                     continue
@@ -376,11 +410,11 @@ class Claimer(discord.Client):
                 try:
                     await comp.click()
                     log(f"SUCCESS clicked msg={message.id} payout={payout}")
-                    if can_fulfill_offer and matched_item and matched_account:
+                    if can_fulfill_offer and matched_item and fulfillment_plan:
                         pending_claims[message.id] = {
                             "item": matched_item,
                             "qty": matched_qty,
-                            "account": matched_account,
+                            "fulfillment_plan": fulfillment_plan,
                             "payout": payout
                         }
                     if AUTO_CODE:

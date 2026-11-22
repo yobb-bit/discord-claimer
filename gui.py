@@ -433,8 +433,12 @@ class ClaimerGUI:
 
     def refresh_mapping_tree(self):
         self.map_tree.delete(*self.map_tree.get_children())
-        for item, account in sorted(self.gui_item_account_map.items()):
-            self.map_tree.insert("", "end", values=(item, account))
+        for item, account_list in sorted(self.gui_item_account_map.items()):
+            if isinstance(account_list, list):
+                account_str = " → ".join(account_list)
+            else:
+                account_str = str(account_list)
+            self.map_tree.insert("", "end", values=(item, account_str))
 
     def add_inventory_account(self):
         name = tk.simpledialog.askstring("Add Account", "Account name (folder name in ~/roblox-profiles/):")
@@ -517,59 +521,138 @@ class ClaimerGUI:
             return
         
         dialog = tk.Toplevel(self.root)
-        dialog.title("Add Item → Account Mapping")
-        dialog.geometry("350x150")
+        dialog.title("Add Item → Account Mapping (select multiple for split fulfillment)")
+        dialog.geometry("400x350")
         dialog.transient(self.root)
         dialog.grab_set()
         
         tk.Label(dialog, text="Item:").grid(row=0, column=0, sticky="w", padx=8, pady=8)
         item_var = tk.StringVar()
         item_combo = ttk.Combobox(dialog, textvariable=item_var, values=force_items, state="readonly")
-        item_combo.grid(row=0, column=1, padx=8, pady=8)
+        item_combo.grid(row=0, column=1, padx=8, pady=8, sticky="ew")
         
-        tk.Label(dialog, text="Account:").grid(row=1, column=0, sticky="w", padx=8, pady=8)
-        acc_var = tk.StringVar()
-        acc_combo = ttk.Combobox(dialog, textvariable=acc_var, values=accounts, state="readonly")
-        acc_combo.grid(row=1, column=1, padx=8, pady=8)
+        tk.Label(dialog, text="Accounts (select in fulfillment order):").grid(row=1, column=0, sticky="nw", padx=8, pady=8)
+        
+        # Listbox with multi-select
+        lb_frame = tk.Frame(dialog)
+        lb_frame.grid(row=1, column=1, sticky="nsew", padx=8, pady=8)
+        dialog.columnconfigure(1, weight=1)
+        dialog.rowconfigure(1, weight=1)
+        lb_frame.columnconfigure(0, weight=1)
+        lb_frame.rowconfigure(0, weight=1)
+        
+        acc_listbox = tk.Listbox(lb_frame, selectmode=tk.EXTENDED, height=8)
+        for acc in accounts:
+            acc_listbox.insert(tk.END, acc)
+        acc_listbox.grid(row=0, column=0, sticky="nsew")
+        
+        lb_scroll = ttk.Scrollbar(lb_frame, orient="vertical", command=acc_listbox.yview)
+        lb_scroll.grid(row=0, column=1, sticky="ns")
+        acc_listbox.configure(yscrollcommand=lb_scroll.set)
+        
+        # Order buttons
+        order_frame = tk.Frame(dialog)
+        order_frame.grid(row=2, column=1, sticky="e", pady=4)
+        def move_up():
+            sel = acc_listbox.curselection()
+            for idx in sel:
+                if idx > 0:
+                    val = acc_listbox.get(idx)
+                    acc_listbox.delete(idx)
+                    acc_listbox.insert(idx-1, val)
+                    acc_listbox.selection_set(idx-1)
+        def move_down():
+            sel = acc_listbox.curselection()
+            for idx in reversed(sel):
+                if idx < acc_listbox.size() - 1:
+                    val = acc_listbox.get(idx)
+                    acc_listbox.delete(idx)
+                    acc_listbox.insert(idx+1, val)
+                    acc_listbox.selection_set(idx+1)
+        tk.Button(order_frame, text="↑ Up", command=move_up).pack(side=tk.LEFT, padx=2)
+        tk.Button(order_frame, text="↓ Down", command=move_down).pack(side=tk.LEFT, padx=2)
         
         def on_ok():
             item = item_var.get().lower()
-            account = acc_var.get()
-            if item and account:
-                self.gui_item_account_map[item] = account
+            selected_indices = acc_listbox.curselection()
+            if item and selected_indices:
+                selected_accounts = [acc_listbox.get(i) for i in selected_indices]
+                self.gui_item_account_map[item] = selected_accounts
                 self.refresh_mapping_tree()
                 dialog.destroy()
         
-        tk.Button(dialog, text="Add", command=on_ok).grid(row=2, column=0, columnspan=2, pady=12)
+        tk.Button(dialog, text="Add", command=on_ok).grid(row=3, column=0, columnspan=2, pady=12)
 
     def edit_item_mapping(self):
         selection = self.map_tree.selection()
         if not selection:
             return
         item = self.map_tree.item(selection[0])["values"][0]
-        current_account = self.map_tree.item(selection[0])["values"][1]
+        # Current mapping could be string (old) or list (new)
+        current_val = self.gui_item_account_map.get(item.lower(), [])
+        if isinstance(current_val, str):
+            current_accounts = [current_val]
+        else:
+            current_accounts = current_val
         accounts = list(self.gui_inventory.keys())
         
         dialog = tk.Toplevel(self.root)
-        dialog.title("Edit Mapping")
-        dialog.geometry("350x120")
+        dialog.title(f"Edit Mapping: {item}")
+        dialog.geometry("400x350")
         dialog.transient(self.root)
         dialog.grab_set()
         
         tk.Label(dialog, text=f"Item: {item}").grid(row=0, column=0, columnspan=2, padx=8, pady=8)
-        tk.Label(dialog, text="Account:").grid(row=1, column=0, sticky="w", padx=8)
-        acc_var = tk.StringVar(value=current_account)
-        acc_combo = ttk.Combobox(dialog, textvariable=acc_var, values=accounts, state="readonly")
-        acc_combo.grid(row=1, column=1, padx=8, pady=8)
+        tk.Label(dialog, text="Accounts (select in fulfillment order):").grid(row=1, column=0, sticky="nw", padx=8, pady=8)
+        
+        lb_frame = tk.Frame(dialog)
+        lb_frame.grid(row=1, column=1, sticky="nsew", padx=8, pady=8)
+        dialog.columnconfigure(1, weight=1)
+        dialog.rowconfigure(1, weight=1)
+        lb_frame.columnconfigure(0, weight=1)
+        lb_frame.rowconfigure(0, weight=1)
+        
+        acc_listbox = tk.Listbox(lb_frame, selectmode=tk.EXTENDED, height=8)
+        for acc in accounts:
+            acc_listbox.insert(tk.END, acc)
+            if acc in current_accounts:
+                acc_listbox.selection_set(acc_listbox.size() - 1)
+        acc_listbox.grid(row=0, column=0, sticky="nsew")
+        
+        lb_scroll = ttk.Scrollbar(lb_frame, orient="vertical", command=acc_listbox.yview)
+        lb_scroll.grid(row=0, column=1, sticky="ns")
+        acc_listbox.configure(yscrollcommand=lb_scroll.set)
+        
+        order_frame = tk.Frame(dialog)
+        order_frame.grid(row=2, column=1, sticky="e", pady=4)
+        def move_up():
+            sel = acc_listbox.curselection()
+            for idx in sel:
+                if idx > 0:
+                    val = acc_listbox.get(idx)
+                    acc_listbox.delete(idx)
+                    acc_listbox.insert(idx-1, val)
+                    acc_listbox.selection_set(idx-1)
+        def move_down():
+            sel = acc_listbox.curselection()
+            for idx in reversed(sel):
+                if idx < acc_listbox.size() - 1:
+                    val = acc_listbox.get(idx)
+                    acc_listbox.delete(idx)
+                    acc_listbox.insert(idx+1, val)
+                    acc_listbox.selection_set(idx+1)
+        tk.Button(order_frame, text="↑ Up", command=move_up).pack(side=tk.LEFT, padx=2)
+        tk.Button(order_frame, text="↓ Down", command=move_down).pack(side=tk.LEFT, padx=2)
         
         def on_ok():
-            account = acc_var.get()
-            if account:
-                self.gui_item_account_map[item.lower()] = account
+            selected_indices = acc_listbox.curselection()
+            if selected_indices:
+                selected_accounts = [acc_listbox.get(i) for i in selected_indices]
+                self.gui_item_account_map[item.lower()] = selected_accounts
                 self.refresh_mapping_tree()
                 dialog.destroy()
         
-        tk.Button(dialog, text="Save", command=on_ok).grid(row=2, column=0, columnspan=2, pady=12)
+        tk.Button(dialog, text="Save", command=on_ok).grid(row=3, column=0, columnspan=2, pady=12)
 
     def remove_item_mapping(self):
         selection = self.map_tree.selection()
