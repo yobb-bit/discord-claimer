@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 import tkinter as tk
-from tkinter import messagebox, scrolledtext
+from tkinter import messagebox, scrolledtext, filedialog
 import subprocess
 import threading
 import os
 import re
+import json
 
 PROJECT_DIR = os.path.expanduser("~/discord-claimer")
 VENV_PYTHON = os.path.join(PROJECT_DIR, "venv", "bin", "python")
@@ -16,8 +17,8 @@ class ClaimerGUI:
     def __init__(self, root):
         self.root = root
         self.root.title("Discord Claimer")
-        self.root.geometry("980x820")
-        self.root.minsize(760, 600)
+        self.root.geometry("1000x850")
+        self.root.minsize(800, 650)
         self.root.resizable(True, True)
 
         self.process = None
@@ -26,11 +27,44 @@ class ClaimerGUI:
 
         # Root grid: content expands, logs get most space
         self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(5, weight=1)
+        self.root.rowconfigure(6, weight=1)
 
-        # --- Credentials ---
-        cred = tk.LabelFrame(root, text="Credentials", padx=8, pady=6)
-        cred.grid(row=0, column=0, sticky="ew", padx=10, pady=(8, 4))
+        # Notebook for tabs
+        self.notebook = tk.ttk.Notebook(root)
+        self.notebook.grid(row=0, column=0, rowspan=7, sticky="nsew", padx=10, pady=8)
+
+        # --- Tab 1: Main Settings ---
+        main_tab = tk.Frame(self.notebook)
+        self.notebook.add(main_tab, text="Main Settings")
+        self.build_main_tab(main_tab)
+
+        # --- Tab 2: Inventory ---
+        inv_tab = tk.Frame(self.notebook)
+        self.notebook.add(inv_tab, text="Inventory")
+        self.build_inventory_tab(inv_tab)
+
+        # --- Tab 3: Logs ---
+        log_tab = tk.Frame(self.notebook)
+        self.notebook.add(log_tab, text="Logs")
+        self.build_log_tab(log_tab)
+
+        # --- Tab 4: Stats ---
+        stats_tab = tk.Frame(self.notebook)
+        self.notebook.add(stats_tab, text="Channel Stats")
+        self.build_stats_tab(stats_tab)
+
+        self.load_env()
+        self.rebuild_channel_controls()
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    # ==================== TAB BUILDERS ====================
+
+    def build_main_tab(self, parent):
+        parent.columnconfigure(0, weight=1)
+
+        # Credentials
+        cred = tk.LabelFrame(parent, text="Credentials", padx=8, pady=6)
+        cred.grid(row=0, column=0, sticky="ew", padx=8, pady=(8, 4))
         cred.columnconfigure(1, weight=1)
 
         tk.Label(cred, text="DISCORD_TOKEN:").grid(row=0, column=0, sticky="w", padx=4, pady=3)
@@ -53,9 +87,9 @@ class ClaimerGUI:
         tk.Label(cred, text="Comma-separated channel IDs. Click Refresh after editing.",
                  fg="#666", font=("Arial", 8)).grid(row=3, column=0, columnspan=3, sticky="w", padx=4)
 
-        # --- Settings ---
-        settings = tk.LabelFrame(root, text="Claim settings", padx=8, pady=6)
-        settings.grid(row=1, column=0, sticky="ew", padx=10, pady=4)
+        # Settings
+        settings = tk.LabelFrame(parent, text="Claim settings", padx=8, pady=6)
+        settings.grid(row=1, column=0, sticky="ew", padx=8, pady=4)
         for c in (1, 3):
             settings.columnconfigure(c, weight=1)
 
@@ -98,9 +132,9 @@ class ClaimerGUI:
         tk.Checkbutton(opts, text="CLIPBOARD_CODES (copy 2-digit codes)",
                        variable=self.clipboard_code_var).pack(side=tk.LEFT, padx=12)
 
-        # --- Force claim items ---
-        items_frame = tk.LabelFrame(root, text="Force-claim items (bypass MIN_PAYOUT when all items match)", padx=8, pady=6)
-        items_frame.grid(row=2, column=0, sticky="ew", padx=10, pady=4)
+        # Force claim items
+        items_frame = tk.LabelFrame(parent, text="Force-claim items (bypass MIN_PAYOUT when all items match)", padx=8, pady=6)
+        items_frame.grid(row=2, column=0, sticky="ew", padx=8, pady=4)
         items_frame.columnconfigure(0, weight=1)
         tk.Label(items_frame, text="One per line: ItemName or ItemName:qty (no qty = unlimited). Exact name match.",
                  fg="#555", font=("Arial", 9)).grid(row=0, column=0, sticky="w", padx=2, pady=(0, 4))
@@ -111,16 +145,16 @@ class ClaimerGUI:
         self.force_items_text.configure(yscrollcommand=fi_scroll.set)
         self.force_items_text.insert("1.0", "Mystery 1B/s+ Brainrot")
 
-        # --- Channels ---
-        self.channels_frame = tk.LabelFrame(root, text="Per-channel: ignore unless all items are on force-claim list", padx=8, pady=6)
-        self.channels_frame.grid(row=3, column=0, sticky="ew", padx=10, pady=4)
+        # Per-channel ignore toggles
+        self.channels_frame = tk.LabelFrame(parent, text="Per-channel: ignore unless all items are on force-claim list", padx=8, pady=6)
+        self.channels_frame.grid(row=3, column=0, sticky="ew", padx=8, pady=4)
         self.channels_inner = tk.Frame(self.channels_frame)
         self.channels_inner.grid(row=0, column=0, sticky="ew")
         self.channels_frame.columnconfigure(0, weight=1)
 
-        # --- Controls ---
-        ctrl = tk.Frame(root)
-        ctrl.grid(row=4, column=0, sticky="ew", padx=10, pady=6)
+        # Controls
+        ctrl = tk.Frame(parent)
+        ctrl.grid(row=4, column=0, sticky="ew", padx=8, pady=6)
         ctrl.columnconfigure(2, weight=1)
 
         self.start_btn = tk.Button(ctrl, text="START", width=14, bg="#4CAF50", fg="white",
@@ -139,9 +173,121 @@ class ClaimerGUI:
         tk.Label(ctrl, textvariable=self.save_feedback_var, fg="#2e7d32", font=("Arial", 9)).grid(
             row=0, column=3, sticky="e", padx=6)
 
-        # --- Logs ---
-        log_frame = tk.LabelFrame(root, text="Live logs", padx=6, pady=4)
-        log_frame.grid(row=5, column=0, sticky="nsew", padx=10, pady=(4, 8))
+    def build_inventory_tab(self, parent):
+        parent.columnconfigure(0, weight=1)
+        parent.rowconfigure(1, weight=1)
+
+        # Instructions
+        instr = tk.LabelFrame(parent, text="Instructions", padx=8, pady=6)
+        instr.grid(row=0, column=0, sticky="ew", padx=8, pady=8)
+        tk.Label(instr, text="1. Define inventory per Roblox account (matches Chrome profile folder names in ~/roblox-profiles/)\n"
+                             "2. Map each force-claim item to the account that holds it\n"
+                             "3. Quantities auto-decrement on successful claim\n"
+                             "4. Changes saved to .env on START and after each claim",
+                 fg="#555", font=("Arial", 9), justify="left").grid(row=0, column=0, sticky="w", padx=4)
+
+        # Two panes: Inventory + Mapping
+        panes = tk.Frame(parent)
+        panes.grid(row=1, column=0, sticky="nsew", padx=8, pady=4)
+        panes.columnconfigure(0, weight=1)
+        panes.columnconfigure(1, weight=1)
+        panes.rowconfigure(0, weight=1)
+
+        # Left: Per-account inventory
+        inv_frame = tk.LabelFrame(panes, text="Per-Account Inventory", padx=6, pady=6)
+        inv_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
+        inv_frame.columnconfigure(0, weight=1)
+        inv_frame.rowconfigure(1, weight=1)
+
+        # Account selector
+        acc_sel = tk.Frame(inv_frame)
+        acc_sel.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        tk.Label(acc_sel, text="Account:").pack(side=tk.LEFT)
+        self.inv_account_var = tk.StringVar()
+        self.inv_account_combo = tk.ttk.Combobox(acc_sel, textvariable=self.inv_account_var, state="readonly", width=20)
+        self.inv_account_combo.pack(side=tk.LEFT, padx=4)
+        self.inv_account_combo.bind("<<ComboboxSelected>>", self.on_inventory_account_change)
+        tk.Button(acc_sel, text="+ Add Account", command=self.add_inventory_account).pack(side=tk.LEFT, padx=4)
+        tk.Button(acc_sel, text="− Remove", command=self.remove_inventory_account).pack(side=tk.LEFT, padx=4)
+
+        # Inventory table for selected account
+        inv_table_frame = tk.Frame(inv_frame)
+        inv_table_frame.grid(row=1, column=0, sticky="nsew")
+        inv_table_frame.columnconfigure(0, weight=1)
+        inv_table_frame.rowconfigure(0, weight=1)
+
+        self.inv_tree = tk.ttk.Treeview(inv_table_frame, columns=("item", "qty"), show="headings", height=12)
+        self.inv_tree.heading("item", text="Item Name")
+        self.inv_tree.heading("qty", text="Qty")
+        self.inv_tree.column("item", width=250, anchor="w")
+        self.inv_tree.column("qty", width=60, anchor="center")
+        self.inv_tree.grid(row=0, column=0, sticky="nsew")
+
+        inv_y_scroll = tk.ttk.Scrollbar(inv_table_frame, orient="vertical", command=self.inv_tree.yview)
+        inv_y_scroll.grid(row=0, column=1, sticky="ns")
+        self.inv_tree.configure(yscrollcommand=inv_y_scroll.set)
+
+        inv_btns = tk.Frame(inv_frame)
+        inv_btns.grid(row=2, column=0, sticky="ew", pady=(4, 0))
+        tk.Button(inv_btns, text="+ Add Item", command=self.add_inventory_item).pack(side=tk.LEFT, padx=2)
+        tk.Button(inv_btns, text="Edit Qty", command=self.edit_inventory_item).pack(side=tk.LEFT, padx=2)
+        tk.Button(inv_btns, text="− Remove Item", command=self.remove_inventory_item).pack(side=tk.LEFT, padx=2)
+
+        # Right: Item → Account mapping
+        map_frame = tk.LabelFrame(panes, text="Item → Account Mapping (which account fulfills each item)", padx=6, pady=6)
+        map_frame.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
+        map_frame.columnconfigure(0, weight=1)
+        map_frame.rowconfigure(1, weight=1)
+
+        self.map_tree = tk.ttk.Treeview(map_frame, columns=("item", "account"), show="headings", height=12)
+        self.map_tree.heading("item", text="Force-Claim Item")
+        self.map_tree.heading("account", text="Account")
+        self.map_tree.column("item", width=220, anchor="w")
+        self.map_tree.column("account", width=120, anchor="center")
+        self.map_tree.grid(row=1, column=0, sticky="nsew")
+
+        map_y_scroll = tk.ttk.Scrollbar(map_frame, orient="vertical", command=self.map_tree.yview)
+        map_y_scroll.grid(row=1, column=1, sticky="ns")
+        self.map_tree.configure(yscrollcommand=map_y_scroll.set)
+
+        map_btns = tk.Frame(map_frame)
+        map_btns.grid(row=2, column=0, sticky="ew", pady=(4, 0))
+        tk.Button(map_btns, text="+ Add Mapping", command=self.add_item_mapping).pack(side=tk.LEFT, padx=2)
+        tk.Button(map_btns, text="Edit", command=self.edit_item_mapping).pack(side=tk.LEFT, padx=2)
+        tk.Button(map_btns, text="− Remove", command=self.remove_item_mapping).pack(side=tk.LEFT, padx=2)
+
+        # Save button for inventory tab
+        tk.Button(parent, text="Save Inventory & Mapping to .env", command=self.save_inventory_from_gui,
+                  bg="#2196F3", fg="white", font=("Arial", 10, "bold")).grid(row=2, column=0, pady=8)
+
+    def build_log_tab(self, parent):
+        parent.columnconfigure(0, weight=1)
+        parent.rowconfigure(1, weight=1)
+
+        # Filter toolbar
+        filter_frame = tk.Frame(parent)
+        filter_frame.grid(row=0, column=0, sticky="ew", padx=8, pady=(8, 0))
+        
+        tk.Label(filter_frame, text="Filter:").pack(side=tk.LEFT)
+        self.log_filter_var = tk.StringVar(value="All")
+        self.log_filter_combo = tk.ttk.Combobox(filter_frame, textvariable=self.log_filter_var,
+                                                 values=["All", "Claims", "Errors", "Codes", "Inventory", "Stats"],
+                                                 state="readonly", width=14)
+        self.log_filter_combo.pack(side=tk.LEFT, padx=4)
+        self.log_filter_combo.bind("<<ComboboxSelected>>", self.apply_log_filter)
+
+        tk.Label(filter_frame, text="Search:").pack(side=tk.LEFT, padx=(12, 0))
+        self.log_search_var = tk.StringVar()
+        self.log_search_entry = tk.Entry(filter_frame, textvariable=self.log_search_var, width=20)
+        self.log_search_entry.pack(side=tk.LEFT, padx=4)
+        self.log_search_entry.bind("<KeyRelease>", self.apply_log_filter)
+
+        tk.Button(filter_frame, text="Export Logs", command=self.export_logs).pack(side=tk.RIGHT, padx=4)
+        tk.Button(filter_frame, text="Clear Logs", command=self.clear_logs).pack(side=tk.RIGHT, padx=4)
+
+        # Log display
+        log_frame = tk.LabelFrame(parent, text="Live Logs", padx=6, pady=4)
+        log_frame.grid(row=1, column=0, sticky="nsew", padx=8, pady=8)
         log_frame.rowconfigure(0, weight=1)
         log_frame.columnconfigure(0, weight=1)
 
@@ -153,15 +299,49 @@ class ClaimerGUI:
         xscroll.grid(row=1, column=0, sticky="ew")
         self.log_text.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
 
-        log_btns = tk.Frame(log_frame)
-        log_btns.grid(row=2, column=0, columnspan=2, sticky="e", pady=(4, 0))
-        tk.Button(log_btns, text="Clear logs", command=self.clear_logs).pack(side=tk.RIGHT)
+        # Store all log lines for filtering
+        self.all_log_lines = []
 
-        self.load_env()
-        self.rebuild_channel_controls()
-        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+    def build_stats_tab(self, parent):
+        parent.columnconfigure(0, weight=1)
+        parent.rowconfigure(1, weight=1)
 
-    # --- UI helpers ---
+        tk.Label(parent, text="Per-Channel Statistics (resets on bot restart)",
+                 fg="#555", font=("Arial", 9)).grid(row=0, column=0, sticky="w", padx=8, pady=(8, 4))
+
+        stats_frame = tk.LabelFrame(parent, text="Channel Stats", padx=6, pady=6)
+        stats_frame.grid(row=1, column=0, sticky="nsew", padx=8, pady=4)
+        stats_frame.columnconfigure(0, weight=1)
+        stats_frame.rowconfigure(0, weight=1)
+
+        self.stats_tree = tk.ttk.Treeview(stats_frame, 
+            columns=("channel", "offers", "claimed", "failed", "too_late", "payout", "claim_rate"),
+            show="headings", height=10)
+        self.stats_tree.heading("channel", text="Channel ID")
+        self.stats_tree.heading("offers", text="Offers Seen")
+        self.stats_tree.heading("claimed", text="Claimed")
+        self.stats_tree.heading("failed", text="Failed")
+        self.stats_tree.heading("too_late", text="Too Late")
+        self.stats_tree.heading("payout", text="Total Payout ($)")
+        self.stats_tree.heading("claim_rate", text="Claim Rate")
+        
+        self.stats_tree.column("channel", width=150, anchor="center")
+        self.stats_tree.column("offers", width=100, anchor="center")
+        self.stats_tree.column("claimed", width=80, anchor="center")
+        self.stats_tree.column("failed", width=80, anchor="center")
+        self.stats_tree.column("too_late", width=80, anchor="center")
+        self.stats_tree.column("payout", width=120, anchor="center")
+        self.stats_tree.column("claim_rate", width=100, anchor="center")
+        self.stats_tree.grid(row=0, column=0, sticky="nsew")
+
+        stats_y_scroll = tk.ttk.Scrollbar(stats_frame, orient="vertical", command=self.stats_tree.yview)
+        stats_y_scroll.grid(row=0, column=1, sticky="ns")
+        self.stats_tree.configure(yscrollcommand=stats_y_scroll.set)
+
+        tk.Button(parent, text="Refresh Stats", command=self.refresh_stats_display).grid(row=2, column=0, pady=8)
+
+    # ==================== UI HELPERS ====================
+
     def toggle_token_visibility(self):
         self.token_entry.config(show="" if self.show_token_var.get() else "*")
 
@@ -196,7 +376,6 @@ class ClaimerGUI:
         self.save_feedback_var.set("")
 
     def get_force_items_string(self):
-        # Convert multiline text to comma-separated string for claimer/.env compatibility
         lines = self.force_items_text.get("1.0", tk.END).strip().splitlines()
         items = [ln.strip() for ln in lines if ln.strip()]
         return ", ".join(items)
@@ -208,10 +387,294 @@ class ClaimerGUI:
         parts = [p.strip() for p in s.split(",") if p.strip()]
         self.force_items_text.insert("1.0", "\n".join(parts))
 
-    # --- Persistence ---
+    # ==================== INVENTORY TAB LOGIC ====================
+
+    def load_inventory_data(self):
+        """Load ACCOUNT_INVENTORY and ITEM_ACCOUNT_MAP from .env into GUI."""
+        # Load from claimer module's parsed env (we'll re-parse here)
+        self.gui_inventory = {}
+        self.gui_item_account_map = {}
+        
+        if os.path.exists(ENV_FILE):
+            with open(ENV_FILE) as f:
+                for line in f:
+                    if "=" not in line:
+                        continue
+                    k, v = line.rstrip("\n").split("=", 1)
+                    if k == "ACCOUNT_INVENTORY":
+                        try:
+                            self.gui_inventory = json.loads(v)
+                        except json.JSONDecodeError:
+                            self.gui_inventory = {}
+                    elif k == "ITEM_ACCOUNT_MAP":
+                        try:
+                            self.gui_item_account_map = json.loads(v)
+                        except json.JSONDecodeError:
+                            self.gui_item_account_map = {}
+        
+        # Populate account combo
+        accounts = list(self.gui_inventory.keys())
+        self.inv_account_combo["values"] = accounts
+        if accounts:
+            self.inv_account_var.set(accounts[0])
+            self.on_inventory_account_change()
+        
+        # Populate mapping tree
+        self.refresh_mapping_tree()
+
+    def on_inventory_account_change(self, event=None):
+        """Refresh inventory tree for selected account."""
+        account = self.inv_account_var.get()
+        self.inv_tree.delete(*self.inv_tree.get_children())
+        if account in self.gui_inventory:
+            for item, qty in sorted(self.gui_inventory[account].items()):
+                self.inv_tree.insert("", "end", values=(item, qty))
+
+    def refresh_mapping_tree(self):
+        self.map_tree.delete(*self.map_tree.get_children())
+        for item, account in sorted(self.gui_item_account_map.items()):
+            self.map_tree.insert("", "end", values=(item, account))
+
+    def add_inventory_account(self):
+        name = tk.simpledialog.askstring("Add Account", "Account name (folder name in ~/roblox-profiles/):")
+        if name and name not in self.gui_inventory:
+            self.gui_inventory[name] = {}
+            self.inv_account_combo["values"] = list(self.gui_inventory.keys())
+            self.inv_account_var.set(name)
+            self.on_inventory_account_change()
+
+    def remove_inventory_account(self):
+        account = self.inv_account_var.get()
+        if not account:
+            return
+        if messagebox.askyesno("Remove Account", f"Remove account '{account}' and all its items?"):
+            del self.gui_inventory[account]
+            # Also remove from mapping
+            self.gui_item_account_map = {k: v for k, v in self.gui_item_account_map.items() if v != account}
+            self.inv_account_combo["values"] = list(self.gui_inventory.keys())
+            if self.gui_inventory:
+                self.inv_account_var.set(list(self.gui_inventory.keys())[0])
+            else:
+                self.inv_account_var.set("")
+            self.on_inventory_account_change()
+            self.refresh_mapping_tree()
+
+    def add_inventory_item(self):
+        account = self.inv_account_var.get()
+        if not account:
+            messagebox.showerror("Error", "Select an account first")
+            return
+        item = tk.simpledialog.askstring("Add Item", "Item name (exact match, case-insensitive):")
+        if not item:
+            return
+        qty_str = tk.simpledialog.askstring("Add Item", f"Quantity for '{item}':")
+        try:
+            qty = int(qty_str) if qty_str else 0
+        except (ValueError, TypeError):
+            qty = 0
+        item_lower = item.lower()
+        self.gui_inventory[account][item_lower] = qty
+        self.on_inventory_account_change()
+
+    def edit_inventory_item(self):
+        account = self.inv_account_var.get()
+        selection = self.inv_tree.selection()
+        if not selection:
+            return
+        item = self.inv_tree.item(selection[0])["values"][0]
+        current_qty = self.inv_tree.item(selection[0])["values"][1]
+        qty_str = tk.simpledialog.askstring("Edit Quantity", f"New quantity for '{item}':", initialvalue=str(current_qty))
+        try:
+            qty = int(qty_str) if qty_str else 0
+        except (ValueError, TypeError):
+            qty = 0
+        self.gui_inventory[account][item.lower()] = qty
+        self.on_inventory_account_change()
+
+    def remove_inventory_item(self):
+        account = self.inv_account_var.get()
+        selection = self.inv_tree.selection()
+        if not selection:
+            return
+        item = self.inv_tree.item(selection[0])["values"][0]
+        if messagebox.askyesno("Remove Item", f"Remove '{item}' from {account}?"):
+            del self.gui_inventory[account][item.lower()]
+            self.on_inventory_account_change()
+
+    def add_item_mapping(self):
+        # Get force-claim items as options
+        force_items = [ln.strip() for ln in self.force_items_text.get("1.0", tk.END).strip().splitlines() if ln.strip()]
+        force_items = [i.split(":")[0].strip().lower() for i in force_items]
+        accounts = list(self.gui_inventory.keys())
+        
+        if not force_items or not accounts:
+            messagebox.showerror("Error", "Need force-claim items and at least one account")
+            return
+        
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Add Item → Account Mapping")
+        dialog.geometry("350x150")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        
+        tk.Label(dialog, text="Item:").grid(row=0, column=0, sticky="w", padx=8, pady=8)
+        item_var = tk.StringVar()
+        item_combo = tk.ttk.Combobox(dialog, textvariable=item_var, values=force_items, state="readonly")
+        item_combo.grid(row=0, column=1, padx=8, pady=8)
+        
+        tk.Label(dialog, text="Account:").grid(row=1, column=0, sticky="w", padx=8, pady=8)
+        acc_var = tk.StringVar()
+        acc_combo = tk.ttk.Combobox(dialog, textvariable=acc_var, values=accounts, state="readonly")
+        acc_combo.grid(row=1, column=1, padx=8, pady=8)
+        
+        def on_ok():
+            item = item_var.get().lower()
+            account = acc_var.get()
+            if item and account:
+                self.gui_item_account_map[item] = account
+                self.refresh_mapping_tree()
+                dialog.destroy()
+        
+        tk.Button(dialog, text="Add", command=on_ok).grid(row=2, column=0, columnspan=2, pady=12)
+
+    def edit_item_mapping(self):
+        selection = self.map_tree.selection()
+        if not selection:
+            return
+        item = self.map_tree.item(selection[0])["values"][0]
+        current_account = self.map_tree.item(selection[0])["values"][1]
+        accounts = list(self.gui_inventory.keys())
+        
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Edit Mapping")
+        dialog.geometry("350x120")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        
+        tk.Label(dialog, text=f"Item: {item}").grid(row=0, column=0, columnspan=2, padx=8, pady=8)
+        tk.Label(dialog, text="Account:").grid(row=1, column=0, sticky="w", padx=8)
+        acc_var = tk.StringVar(value=current_account)
+        acc_combo = tk.ttk.Combobox(dialog, textvariable=acc_var, values=accounts, state="readonly")
+        acc_combo.grid(row=1, column=1, padx=8, pady=8)
+        
+        def on_ok():
+            account = acc_var.get()
+            if account:
+                self.gui_item_account_map[item.lower()] = account
+                self.refresh_mapping_tree()
+                dialog.destroy()
+        
+        tk.Button(dialog, text="Save", command=on_ok).grid(row=2, column=0, columnspan=2, pady=12)
+
+    def remove_item_mapping(self):
+        selection = self.map_tree.selection()
+        if not selection:
+            return
+        item = self.map_tree.item(selection[0])["values"][0]
+        if messagebox.askyesno("Remove Mapping", f"Remove mapping for '{item}'?"):
+            del self.gui_item_account_map[item.lower()]
+            self.refresh_mapping_tree()
+
+    def save_inventory_from_gui(self):
+        """Write GUI inventory and mapping to .env"""
+        if not os.path.exists(ENV_FILE):
+            messagebox.showerror("Error", ".env file not found")
+            return
+        
+        with open(ENV_FILE, "r") as f:
+            lines = f.readlines()
+        
+        # Remove existing lines
+        lines = [l for l in lines if not l.startswith("ACCOUNT_INVENTORY=") and not l.startswith("ITEM_ACCOUNT_MAP=")]
+        
+        # Add updated
+        lines.append(f"ACCOUNT_INVENTORY={json.dumps(self.gui_inventory)}\n")
+        lines.append(f"ITEM_ACCOUNT_MAP={json.dumps(self.gui_item_account_map)}\n")
+        
+        with open(ENV_FILE, "w") as f:
+            f.writelines(lines)
+        
+        messagebox.showinfo("Saved", "Inventory and mapping saved to .env")
+        self.save_feedback_var.set("Inventory saved")
+        self.root.after(2500, lambda: self.save_feedback_var.set(""))
+
+    # ==================== LOG TAB LOGIC ====================
+
+    def log(self, msg):
+        # Store for filtering
+        self.all_log_lines.append(msg)
+        # Apply current filter
+        if self.passes_filter(msg):
+            self.log_text.config(state=tk.NORMAL)
+            self.log_text.insert(tk.END, msg + "\n")
+            self.log_text.see(tk.END)
+            self.log_text.config(state=tk.DISABLED)
+
+    def passes_filter(self, msg):
+        filter_val = self.log_filter_var.get()
+        search = self.log_search_var.get().lower()
+        
+        if filter_val == "All":
+            pass
+        elif filter_val == "Claims" and "CLAIM" not in msg.upper() and "FORCE_CLAIM" not in msg.upper() and "SUCCESS clicked" not in msg:
+            return False
+        elif filter_val == "Errors" and "FAILED" not in msg.upper() and "ERROR" not in msg.upper() and "skip" not in msg.lower():
+            return False
+        elif filter_val == "Codes" and "CODE" not in msg.upper() and "CLIPBOARD" not in msg.upper() and "MODAL" not in msg.upper():
+            return False
+        elif filter_val == "Inventory" and "DECREMENT" not in msg.upper() and "INVENTORY" not in msg.upper():
+            return False
+        elif filter_val == "Stats" and "STAT" not in msg.upper() and "payout" not in msg.lower():
+            return False
+        
+        if search and search not in msg.lower():
+            return False
+        
+        return True
+
+    def apply_log_filter(self, event=None):
+        self.log_text.config(state=tk.NORMAL)
+        self.log_text.delete("1.0", tk.END)
+        for msg in self.all_log_lines:
+            if self.passes_filter(msg):
+                self.log_text.insert(tk.END, msg + "\n")
+        self.log_text.see(tk.END)
+        self.log_text.config(state=tk.DISABLED)
+
+    def export_logs(self):
+        filepath = filedialog.asksaveasfilename(
+            defaultextension=".txt",
+            filetypes=[("Text files", "*.txt"), ("All files", "*.*")],
+            initialfile=f"claimer_logs_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
+        )
+        if filepath:
+            with open(filepath, "w") as f:
+                for msg in self.all_log_lines:
+                    f.write(msg + "\n")
+            messagebox.showinfo("Exported", f"Logs exported to {filepath}")
+
+    def clear_logs(self):
+        self.log_text.config(state=tk.NORMAL)
+        self.log_text.delete("1.0", tk.END)
+        self.log_text.config(state=tk.DISABLED)
+        self.all_log_lines.clear()
+
+    # ==================== STATS TAB LOGIC ====================
+
+    def refresh_stats_display(self):
+        self.stats_tree.delete(*self.stats_tree.get_children())
+        # Note: channel_stats lives in claimer.py process, not accessible here
+        # This would need IPC to work fully. For now, show placeholder.
+        self.stats_tree.insert("", "end", values=(
+            "Run bot to see stats", "", "", "", "", "", ""
+        ))
+
+    # ==================== PERSISTENCE ====================
+
     def load_env(self):
         if not os.path.exists(ENV_FILE):
             self.rebuild_channel_controls()
+            self.load_inventory_data()
             return
         with open(ENV_FILE) as f:
             for line in f:
@@ -255,7 +718,7 @@ class ClaimerGUI:
                     cid = k.replace("IGNORE_UNLESS_INCLUDED_", "")
                     self.channel_ignore_vars[cid] = tk.BooleanVar(value=v.lower() == "true")
         self.rebuild_channel_controls()
-        # re-apply loaded ignore states after rebuild
+        # Re-apply loaded ignore states
         if os.path.exists(ENV_FILE):
             with open(ENV_FILE) as f:
                 for line in f:
@@ -266,6 +729,8 @@ class ClaimerGUI:
                         cid = k.replace("IGNORE_UNLESS_INCLUDED_", "")
                         if cid in self.channel_ignore_vars:
                             self.channel_ignore_vars[cid].set(v.lower() == "true")
+        # Load inventory data
+        self.load_inventory_data()
 
     def save_env(self):
         self.rebuild_channel_controls()
@@ -284,10 +749,14 @@ class ClaimerGUI:
             f.write(f"FORCE_CLAIM_ITEMS={self.get_force_items_string()}\n")
             for cid, var in self.channel_ignore_vars.items():
                 f.write(f"IGNORE_UNLESS_INCLUDED_{cid}={var.get()}\n")
+            # Also save inventory and mapping from GUI
+            f.write(f"ACCOUNT_INVENTORY={json.dumps(self.gui_inventory)}\n")
+            f.write(f"ITEM_ACCOUNT_MAP={json.dumps(self.gui_item_account_map)}\n")
         self.save_feedback_var.set("Settings saved")
         self.root.after(2500, lambda: self.save_feedback_var.set(""))
 
-    # --- Validation ---
+    # ==================== VALIDATION ====================
+
     def validate_inputs(self):
         errors = []
         if not self.token_entry.get().strip():
@@ -316,19 +785,8 @@ class ClaimerGUI:
                 errors.append(f"{label} must be a number.")
         return errors
 
-    # --- Logging ---
-    def log(self, msg):
-        self.log_text.config(state=tk.NORMAL)
-        self.log_text.insert(tk.END, msg + "\n")
-        self.log_text.see(tk.END)
-        self.log_text.config(state=tk.DISABLED)
+    # ==================== BOT CONTROL ====================
 
-    def clear_logs(self):
-        self.log_text.config(state=tk.NORMAL)
-        self.log_text.delete("1.0", tk.END)
-        self.log_text.config(state=tk.DISABLED)
-
-    # --- Bot control ---
     def run_bot(self):
         env = os.environ.copy()
         env["DISCORD_TOKEN"] = self.token_entry.get().strip()
@@ -345,6 +803,9 @@ class ClaimerGUI:
         env["FORCE_CLAIM_ITEMS"] = self.get_force_items_string()
         for cid, var in self.channel_ignore_vars.items():
             env[f"IGNORE_UNLESS_INCLUDED_{cid}"] = str(var.get())
+        # Inventory and mapping from GUI
+        env["ACCOUNT_INVENTORY"] = json.dumps(self.gui_inventory)
+        env["ITEM_ACCOUNT_MAP"] = json.dumps(self.gui_item_account_map)
 
         self.process = subprocess.Popen(
             [VENV_PYTHON, CLAIMER_SCRIPT],
